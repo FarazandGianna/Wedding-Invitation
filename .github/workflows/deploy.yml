@@ -13,22 +13,42 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      # The repository works without CI deploys. Until the Cloudflare secrets
+      # are added, this job skips instead of failing every push.
+      - name: Check for Cloudflare credentials
+        id: gate
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping deploy — add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable it."
+          fi
+
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.ready == 'true'
 
       - uses: actions/setup-node@v4
+        if: steps.gate.outputs.ready == 'true'
         with:
           node-version: 20
           cache: npm
 
       - name: Install dependencies
+        if: steps.gate.outputs.ready == 'true'
         run: npm ci
 
       - name: Build
+        if: steps.gate.outputs.ready == 'true'
         run: npm run build
 
       # Applies the D1 schema. Every statement is idempotent, so this is safe
       # to run on each deploy — it only creates what is missing.
       - name: Apply database schema
+        if: steps.gate.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -36,6 +56,7 @@ jobs:
           command: d1 execute wedding-db --remote --file=db/schema.sql --yes
 
       - name: Deploy worker
+        if: steps.gate.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
