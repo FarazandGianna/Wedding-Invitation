@@ -10,6 +10,7 @@ export type SectionKey =
   | 'rsvp'
   | 'registry'
   | 'contact'
+  | 'wishes'
   | 'footer'
 
 export interface Invitation {
@@ -63,6 +64,8 @@ export interface AdminRsvpRow {
   guest_count: number | null
   coming_from: string | null
   message: string | null
+  meal_choice: string | null
+  song_request: string | null
   submitted_at: string
   updated_at: string
 }

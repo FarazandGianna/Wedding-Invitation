@@ -5,6 +5,8 @@ export interface RsvpFormValues {
   guestCount: number
   comingFrom: string
   message: string
+  mealChoice: string
+  songRequest: string
 }
 
 export interface RsvpFormErrors {

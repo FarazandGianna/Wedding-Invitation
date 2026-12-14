@@ -85,6 +85,8 @@ CREATE TABLE IF NOT EXISTS rsvps (
   guest_count INTEGER,
   coming_from TEXT,
   message TEXT,
+  meal_choice TEXT,
+  song_request TEXT,
   submitted_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
@@ -210,6 +212,16 @@ CREATE TABLE IF NOT EXISTS auth_throttle (
 -- ============================================================
 -- SEED — starter invitation. Edit everything from /#/admin afterwards.
 -- ============================================================
+CREATE TABLE IF NOT EXISTS guest_wishes (
+  id TEXT PRIMARY KEY,
+  invitation_id TEXT NOT NULL REFERENCES invitations(id) ON DELETE CASCADE,
+  guest_name TEXT NOT NULL,
+  message TEXT NOT NULL,
+  is_approved INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wishes_invitation ON guest_wishes (invitation_id, is_approved);
+
 INSERT INTO invitations (
   id, slug, is_published, bride_name, groom_name, invitation_title, invitation_message,
   tagline, font_style, wedding_date, wedding_time, timezone, venue_name, venue_address,
@@ -248,7 +260,8 @@ INSERT INTO invitation_sections (id, invitation_id, section_key, is_enabled, sor
   (lower(hex(randomblob(16))), 'a0000000-0000-4000-8000-000000000001', 'registry', 1, 9),
   (lower(hex(randomblob(16))), 'a0000000-0000-4000-8000-000000000001', 'rsvp', 1, 10),
   (lower(hex(randomblob(16))), 'a0000000-0000-4000-8000-000000000001', 'contact', 1, 11),
-  (lower(hex(randomblob(16))), 'a0000000-0000-4000-8000-000000000001', 'footer', 1, 12)
+  (lower(hex(randomblob(16))), 'a0000000-0000-4000-8000-000000000001', 'footer', 1, 12),
+  (lower(hex(randomblob(16))), 'a0000000-0000-4000-8000-000000000001', 'wishes', 1, 13)
 ON CONFLICT (invitation_id, section_key) DO NOTHING;
 
 INSERT INTO page_settings (id, invitation_id, page_type, button_label, page_title, page_subtitle, is_enabled, sort_order) VALUES

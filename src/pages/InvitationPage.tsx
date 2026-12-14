@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import CoupleMessage from '../components/CoupleMessage'
 import Countdown from '../components/Countdown'
+import Wishes from '../components/Wishes'
 import EnvelopeIntro from '../components/EnvelopeIntro'
 import Footer from '../components/Footer'
 import Hero from '../components/Hero'
@@ -130,6 +131,7 @@ export default function InvitationPage() {
             </section>
           )}
 
+          {isSectionEnabled(state.sections, 'wishes') && <Wishes invitation={state.invitation} />}
           {isSectionEnabled(state.sections, 'rsvp') && <RSVPForm invitation={state.invitation} />}
           <Footer invitation={state.invitation} />
 

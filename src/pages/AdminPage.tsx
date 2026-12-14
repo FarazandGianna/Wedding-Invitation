@@ -27,6 +27,7 @@ type TabKey =
   | 'faq'
   | 'gallery'
   | 'guests'
+  | 'wishes'
   | 'share'
   | 'events'
   | 'registry'
@@ -50,6 +51,7 @@ const NAV: { group: string; items: { key: TabKey; label: string }[] }[] = [
     group: 'Guests',
     items: [
       { key: 'guests', label: 'RSVP list' },
+      { key: 'wishes', label: 'Guest book' },
       { key: 'share', label: 'Share & QR code' }
     ]
   },
@@ -75,6 +77,7 @@ const SECTION_LABELS: Record<SectionKey, string> = {
   rsvp: 'RSVP form',
   registry: 'Gift registry',
   contact: 'Contact',
+  wishes: 'Guest book',
   footer: 'Footer'
 }
 
@@ -373,6 +376,7 @@ function Dashboard({
           {tab === 'faq' && <FaqTab slug={slug} />}
           {tab === 'gallery' && <GalleryTab slug={slug} />}
           {tab === 'guests' && <GuestsTab slug={slug} />}
+          {tab === 'wishes' && <WishesTab slug={slug} />}
           {tab === 'share' && <ShareTab slug={slug} />}
           {tab === 'events' && <EventsTab slug={slug} />}
           {tab === 'registry' && <RegistryTab slug={slug} />}
@@ -1329,6 +1333,96 @@ function GalleryTab({ slug }: { slug: string }) {
 /* Guests / RSVPs                                                     */
 /* ================================================================== */
 
+interface AdminWish {
+  id: string
+  guest_name: string
+  message: string
+  is_approved: number
+  created_at: string
+}
+
+function WishesTab({ slug }: { slug: string }) {
+  const [rows, setRows] = useState<AdminWish[] | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  const load = useCallback(() => {
+    api.rpc<AdminWish[]>('admin_list_wishes', { p_slug: slug }).then(({ data }) => setRows(data ?? []))
+  }, [slug])
+
+  useEffect(load, [load])
+
+  async function act(kind: 'approve' | 'delete', id: string) {
+    const rpc = kind === 'approve' ? 'admin_approve_wish' : 'admin_delete_wish'
+    const { error } = await api.rpc(rpc, { p_wish_id: id })
+    if (error) {
+      setStatus({ kind: 'error', text: error.message })
+      return
+    }
+    setStatus({ kind: 'ok', text: kind === 'approve' ? 'Wish published.' : 'Wish deleted.' })
+    load()
+  }
+
+  if (!rows) return <Spinner />
+
+  const pending = rows.filter((row) => !row.is_approved)
+  const published = rows.filter((row) => row.is_approved)
+
+  return (
+    <div className="space-y-6">
+      <div className={card}>
+        <CardHeader
+          title="Waiting for approval"
+          description="Wishes guests left on the invitation. They stay hidden until you publish them."
+        />
+        {pending.length === 0 ? (
+          <p className="text-sm text-ink/60">Nothing waiting.</p>
+        ) : (
+          <ul className="space-y-4">
+            {pending.map((row) => (
+              <li key={row.id} className="border-l border-gold/40 pl-4">
+                <p className="text-sm text-ink/85">{row.message}</p>
+                <p className="mt-1 text-[11px] uppercase tracking-widest2 text-clay">{row.guest_name}</p>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" className={btnGhost} onClick={() => act('approve', row.id)}>
+                    Publish
+                  </button>
+                  <button type="button" className={btnGhost} onClick={() => act('delete', row.id)}>
+                    Delete
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-4">
+          <Status message={status} />
+        </div>
+      </div>
+
+      <div className={card}>
+        <CardHeader title="Published wishes" description="These appear on the invitation page." />
+        {published.length === 0 ? (
+          <p className="text-sm text-ink/60">No published wishes yet.</p>
+        ) : (
+          <ul className="space-y-4">
+            {published.map((row) => (
+              <li key={row.id} className="flex flex-wrap items-start justify-between gap-3 border-b border-line/20 pb-4 last:border-0 last:pb-0">
+                <div className="min-w-0">
+                  <p className="text-sm text-ink/85">{row.message}</p>
+                  <p className="mt-1 text-[11px] uppercase tracking-widest2 text-clay">{row.guest_name}</p>
+                </div>
+                <button type="button" className={btnGhost} onClick={() => act('delete', row.id)}>
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function ShareTab({ slug }: { slug: string }) {
   const [names, setNames] = useState('Gianna & Faraz')
   const [png, setPng] = useState<string | null>(null)
@@ -1472,7 +1566,7 @@ function GuestsTab({ slug }: { slug: string }) {
   }
 
   function exportCsv() {
-    const header = ['Name', 'Phone', 'Attending', 'Guests', 'Coming from', 'Message', 'Submitted']
+    const header = ['Name', 'Phone', 'Attending', 'Guests', 'Coming from', 'Meal', 'Song request', 'Message', 'Submitted']
     const lines = visible.map((row) =>
       [
         row.full_name,
@@ -1480,6 +1574,8 @@ function GuestsTab({ slug }: { slug: string }) {
         row.attendance_status === 'attending' ? 'Yes' : 'No',
         row.guest_count ?? '',
         row.coming_from ?? '',
+        row.meal_choice ?? '',
+        row.song_request ?? '',
         (row.message ?? '').replace(/\s+/g, ' '),
         row.submitted_at
       ]
@@ -1553,6 +1649,7 @@ function GuestsTab({ slug }: { slug: string }) {
                   <th className="py-2 pr-3">Status</th>
                   <th className="py-2 pr-3">Guests</th>
                   <th className="py-2 pr-3">Coming from</th>
+                  <th className="py-2 pr-3">Meal</th>
                   <th className="py-2 pr-3">Message</th>
                   <th className="py-2" />
                 </tr>
@@ -1569,6 +1666,7 @@ function GuestsTab({ slug }: { slug: string }) {
                     </td>
                     <td className="py-2 pr-3 text-ink/70">{row.guest_count ?? '—'}</td>
                     <td className="py-2 pr-3 text-ink/70">{row.coming_from ?? '—'}</td>
+                    <td className="py-2 pr-3 text-ink/70">{row.meal_choice ?? '—'}</td>
                     <td className="max-w-[16rem] py-2 pr-3 text-ink/60">{row.message ?? '—'}</td>
                     <td className="py-2 text-right">
                       <button className="text-[10px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => remove(row.id)}>

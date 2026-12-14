@@ -425,6 +425,8 @@ async function submitRsvp(env: Env, p: Record<string, unknown>): Promise<Respons
 
   const comingFrom = clamp(p.p_coming_from as string, 120)
   const message = clamp(p.p_message as string, 500)
+  const mealChoice = status === 'attending' ? clamp(p.p_meal_choice as string, 40) : null
+  const songRequest = clamp(p.p_song_request as string, 160)
 
   const timestamp = now()
   if (phone) {
@@ -433,10 +435,10 @@ async function submitRsvp(env: Env, p: Record<string, unknown>): Promise<Respons
       .first<{ id: string }>()
     if (existing) {
       await env.DB.prepare(
-        `UPDATE rsvps SET full_name = ?, attendance_status = ?, guest_count = ?, coming_from = ?, message = ?, updated_at = ?
+        `UPDATE rsvps SET full_name = ?, attendance_status = ?, guest_count = ?, coming_from = ?, message = ?, meal_choice = ?, song_request = ?, updated_at = ?
           WHERE id = ?`
       )
-        .bind(name, status, guestCount, comingFrom, message, timestamp, existing.id)
+        .bind(name, status, guestCount, comingFrom, message, mealChoice, songRequest, timestamp, existing.id)
         .run()
       const row = await env.DB.prepare('SELECT id, submitted_at FROM rsvps WHERE id = ?').bind(existing.id).first()
       return json({ data: [row] })
@@ -445,10 +447,10 @@ async function submitRsvp(env: Env, p: Record<string, unknown>): Promise<Respons
 
   const id = crypto.randomUUID()
   await env.DB.prepare(
-    `INSERT INTO rsvps (id, invitation_id, full_name, phone, attendance_status, guest_count, coming_from, message, submitted_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO rsvps (id, invitation_id, full_name, phone, attendance_status, guest_count, coming_from, message, meal_choice, song_request, submitted_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
-    .bind(id, invitation.id, name, phone, status, guestCount, comingFrom, message, timestamp, timestamp)
+    .bind(id, invitation.id, name, phone, status, guestCount, comingFrom, message, mealChoice, songRequest, timestamp, timestamp)
     .run()
 
   const row = await env.DB.prepare('SELECT id, submitted_at FROM rsvps WHERE id = ?').bind(id).first()
@@ -494,6 +496,30 @@ const RPC: Record<string, RpcHandler> = {
       .bind(invitationId)
       .all()
     return result.results ?? []
+  },
+
+  async admin_list_wishes(env, p) {
+    const invitationId = await invitationIdBySlug(env, String(p.p_slug))
+    const result = await env.DB.prepare(
+      'SELECT * FROM guest_wishes WHERE invitation_id = ? ORDER BY is_approved ASC, created_at DESC'
+    )
+      .bind(invitationId)
+      .all()
+    return result.results ?? []
+  },
+
+  async admin_approve_wish(env, p) {
+    await env.DB.prepare('UPDATE guest_wishes SET is_approved = 1 WHERE id = ?')
+      .bind(String(p.p_wish_id))
+      .run()
+    return { ok: true }
+  },
+
+  async admin_delete_wish(env, p) {
+    await env.DB.prepare('DELETE FROM guest_wishes WHERE id = ?')
+      .bind(String(p.p_wish_id))
+      .run()
+    return { ok: true }
   },
 
   async admin_summary(env, p) {
@@ -1047,6 +1073,46 @@ async function serveStatic(request: Request, env: Env): Promise<Response> {
   })
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Guest wishes                                                        */
+/* ------------------------------------------------------------------ */
+
+async function handleWishSubmit(request: Request, env: Env): Promise<Response> {
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+  const slug = String(body.slug ?? '')
+  const invitation = await env.DB.prepare('SELECT id FROM invitations WHERE slug = ? AND is_published = 1')
+    .bind(slug)
+    .first<{ id: string }>()
+  if (!invitation) throw new HttpError(404, 'INVITATION_NOT_FOUND')
+
+  const name = String(body.name ?? '').trim().slice(0, 80)
+  const message = String(body.message ?? '').trim().slice(0, 600)
+  if (!name) throw new HttpError(400, 'INVALID_NAME')
+  if (message.length < 2) throw new HttpError(400, 'INVALID_MESSAGE')
+
+  await env.DB.prepare(
+    'INSERT INTO guest_wishes (id, invitation_id, guest_name, message, is_approved, created_at) VALUES (?, ?, ?, ?, 0, ?)'
+  )
+    .bind(crypto.randomUUID(), invitation.id, name, message, now())
+    .run()
+  return json({ ok: true, pending: true })
+}
+
+async function handleWishList(env: Env, slug: string): Promise<Response> {
+  const rows = await env.DB.prepare(
+    `SELECT w.id, w.guest_name, w.message, w.created_at
+       FROM guest_wishes w
+       JOIN invitations i ON i.id = w.invitation_id
+      WHERE i.slug = ? AND w.is_approved = 1
+      ORDER BY w.created_at DESC
+      LIMIT 100`
+  )
+    .bind(slug)
+    .all()
+  return json({ data: rows.results ?? [] })
+}
+
 /* ------------------------------------------------------------------ */
 /* Router                                                              */
 /* ------------------------------------------------------------------ */
@@ -1108,6 +1174,15 @@ export default {
         const user = await currentUser(request, env)
         const body = (await request.json()) as QueryBody
         return await handleQuery(env, user, body)
+      }
+
+      /* ---- guest wishes ---- */
+      if (path === '/api/wishes' && method === 'GET') {
+        return await handleWishList(env, url.searchParams.get('slug') ?? '')
+      }
+
+      if (path === '/api/wishes' && method === 'POST') {
+        return await handleWishSubmit(request, env)
       }
 
       /* ---- public RSVP ---- */

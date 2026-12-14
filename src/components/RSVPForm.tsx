@@ -11,7 +11,9 @@ const initialValues: RsvpFormValues = {
   attendance: '',
   guestCount: 1,
   comingFrom: '',
-  message: ''
+  message: '',
+  mealChoice: '',
+  songRequest: ''
 }
 
 export default function RSVPForm({ invitation }: { invitation: Invitation }) {
@@ -41,7 +43,9 @@ export default function RSVPForm({ invitation }: { invitation: Invitation }) {
       p_attendance_status: values.attendance,
       p_guest_count: values.attendance === 'attending' ? values.guestCount : null,
       p_coming_from: values.comingFrom ? sanitizeText(values.comingFrom) : null,
-      p_message: values.message ? sanitizeText(values.message) : null
+      p_message: values.message ? sanitizeText(values.message) : null,
+      p_meal_choice: values.attendance === 'attending' && values.mealChoice ? values.mealChoice : null,
+      p_song_request: values.songRequest ? sanitizeText(values.songRequest) : null
     })
 
     if (error) {
@@ -150,6 +154,24 @@ export default function RSVPForm({ invitation }: { invitation: Invitation }) {
           </Field>
         )}
 
+        {values.attendance === 'attending' && (
+          <Field label="Meal preference" htmlFor="mealChoice">
+            <select
+              id="mealChoice"
+              value={values.mealChoice}
+              onChange={(e) => setValues((v) => ({ ...v, mealChoice: e.target.value }))}
+              className={inputClass(false)}
+            >
+              <option value="">No preference</option>
+              <option value="Chicken">Chicken</option>
+              <option value="Beef">Beef</option>
+              <option value="Fish">Fish</option>
+              <option value="Vegetarian">Vegetarian</option>
+              <option value="Vegan">Vegan</option>
+            </select>
+          </Field>
+        )}
+
         <Field label="Where are you coming from? (optional)" htmlFor="comingFrom" error={errors.comingFrom}>
           <input
             id="comingFrom"
@@ -163,6 +185,18 @@ export default function RSVPForm({ invitation }: { invitation: Invitation }) {
           <p className="mt-1.5 text-[11px] text-ink/50">
             It would help us a lot to know where you're travelling from.
           </p>
+        </Field>
+
+        <Field label="Song request (optional)" htmlFor="songRequest">
+          <input
+            id="songRequest"
+            name="songRequest"
+            type="text"
+            placeholder="A song that will get you dancing"
+            value={values.songRequest}
+            onChange={(e) => setValues((v) => ({ ...v, songRequest: e.target.value }))}
+            className={inputClass(false)}
+          />
         </Field>
 
         <Field label="Message (optional)" htmlFor="message" error={errors.message}>
