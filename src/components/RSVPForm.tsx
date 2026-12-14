@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { db } from '../lib/api'
 import type { Invitation } from '../types/invitation'
 import { hasErrors, sanitizeText, validateRsvp, type RsvpFormValues } from '../utils/validate'
 
@@ -34,7 +34,7 @@ export default function RSVPForm({ invitation }: { invitation: Invitation }) {
     setPhase('submitting')
     setServerError(null)
 
-    const { error } = await supabase.rpc('submit_rsvp', {
+    const { error } = await db.rpc('submit_rsvp', {
       p_invitation_slug: invitation.slug,
       p_full_name: sanitizeText(values.fullName),
       p_phone: values.phone ? sanitizeText(values.phone) : null,

@@ -1,494 +1,684 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api, auth, mediaUrl, uploadMedia, type SessionUser } from '../lib/api'
 import type {
+  AdminFaqItem,
+  AdminPageItem,
+  AdminRegistryItem,
   AdminRsvpRow,
   AdminSummary,
   AdminWeddingEvent,
-  AdminRegistryItem,
-  AdminPageItem,
-  AdminFaqItem,
   Invitation,
   PageSettings,
   SectionKey
 } from '../types/invitation'
 
-type Tab = 'guests' | 'details' | 'sections' | 'gallery' | 'events' | 'registry' | 'pages' | 'detail-items' | 'venue-items' | 'faq'
+/* ================================================================== */
+/* Navigation model — everything grouped by what it edits             */
+/* ================================================================== */
+
+type TabKey =
+  | 'dashboard'
+  | 'invitation'
+  | 'sections'
+  | 'pages'
+  | 'details-items'
+  | 'venue-items'
+  | 'faq'
+  | 'gallery'
+  | 'guests'
+  | 'events'
+  | 'registry'
+  | 'access'
+
+const NAV: { group: string; items: { key: TabKey; label: string }[] }[] = [
+  { group: 'Overview', items: [{ key: 'dashboard', label: 'Dashboard' }] },
+  {
+    group: 'Invitation content',
+    items: [
+      { key: 'invitation', label: 'Couple & event details' },
+      { key: 'sections', label: 'Sections on the page' },
+      { key: 'pages', label: 'Page titles & buttons' },
+      { key: 'details-items', label: 'Details page items' },
+      { key: 'venue-items', label: 'Venue page items' },
+      { key: 'faq', label: 'FAQ' }
+    ]
+  },
+  { group: 'Photos', items: [{ key: 'gallery', label: 'Gallery' }] },
+  { group: 'Guests', items: [{ key: 'guests', label: 'RSVP list' }] },
+  {
+    group: 'Extras',
+    items: [
+      { key: 'events', label: 'Events / itinerary' },
+      { key: 'registry', label: 'Gift registry' }
+    ]
+  },
+  { group: 'Settings', items: [{ key: 'access', label: 'Access & security' }] }
+]
 
 const SECTION_LABELS: Record<SectionKey, string> = {
-  hero: 'Hero (names + date)',
-  couple: 'Couple intro',
+  hero: 'Hero — names and date',
+  couple: 'Couple introduction',
   message: 'Couple message',
   countdown: 'Countdown',
-  details: 'Details (when/contact)',
-  venue: 'Venue (where/map)',
+  details: 'Details (when / contact)',
+  venue: 'Venue (where / map)',
   gallery: 'Gallery',
-  itinerary: 'Itinerary (Pakistan events)',
+  itinerary: 'Itinerary',
   rsvp: 'RSVP form',
-  registry: 'Wedding registry',
+  registry: 'Gift registry',
   contact: 'Contact',
   footer: 'Footer'
 }
 
-const PASSCODE_KEY = 'gf-admin-passcode'
+/* ================================================================== */
+/* Small shared UI pieces                                             */
+/* ================================================================== */
 
-function loadStoredPasscode(): string {
-  try {
-    return sessionStorage.getItem(PASSCODE_KEY) ?? ''
-  } catch {
-    return ''
-  }
+const inputCls =
+  'w-full min-h-11 border border-line/40 bg-ink/5 px-3 py-2 text-sm text-ink placeholder:text-ink/35 outline-none transition-colors focus:border-gold/70'
+const labelCls = 'block text-[11px] uppercase tracking-widest2 text-clay'
+const btnPrimary =
+  'inline-flex min-h-10 items-center justify-center border border-ink bg-ink px-5 py-2 text-[11px] uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-40'
+const btnGhost =
+  'inline-flex min-h-10 items-center justify-center border border-line/50 px-4 py-2 text-[11px] uppercase tracking-widest2 text-ink transition-colors hover:border-gold disabled:opacity-40'
+const card = 'border border-line/30 bg-ink/[0.04] p-5'
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <label className="block">
+      <span className={labelCls}>{label}</span>
+      <div className="mt-1.5">{children}</div>
+      {hint && <span className="mt-1 block text-[11px] text-ink/50">{hint}</span>}
+    </label>
+  )
 }
 
-export default function AdminPage() {
-  const [passcode, setPasscode] = useState(loadStoredPasscode)
-  const [authed, setAuthed] = useState(false)
-  const [authError, setAuthError] = useState<string | null>(null)
-  const [authBusy, setAuthBusy] = useState(false)
+function Status({ message }: { message: { kind: 'ok' | 'error'; text: string } | null }) {
+  if (!message) return null
+  return (
+    <p
+      role="status"
+      className={`text-xs ${message.kind === 'ok' ? 'text-emerald-300' : 'text-rose-300'}`}
+    >
+      {message.text}
+    </p>
+  )
+}
 
-  async function handleLogin(e?: React.FormEvent) {
-    e?.preventDefault()
-    if (!passcode.trim() || authBusy) return
-    setAuthBusy(true)
-    setAuthError(null)
-    const { error } = await supabase.rpc('admin_verify', { p_passcode: passcode.trim() })
-    setAuthBusy(false)
-    if (error) {
-      const msg = error.message
-      setAuthError(
-        msg.includes('ADMIN_LOCKED')
-          ? 'Too many attempts — locked for 15 minutes.'
-          : msg.includes('ADMIN_NOT_CONFIGURED')
-            ? 'Admin is not configured yet (no passcode seeded).'
-            : 'Incorrect passcode.'
+function Spinner({ label = 'Loading…' }: { label?: string }) {
+  return <p className="py-10 text-center text-xs uppercase tracking-widest2 text-clay">{label}</p>
+}
+
+function CardHeader({ title, description, action }: { title: string; description?: string; action?: React.ReactNode }) {
+  return (
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h3 className="font-serif text-lg text-ink">{title}</h3>
+        {description && <p className="mt-1 max-w-xl text-xs text-ink/60">{description}</p>}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* Auth gate                                                          */
+/* ================================================================== */
+
+export default function AdminPage() {
+  const [user, setUser] = useState<SessionUser | null>(null)
+  const [checking, setChecking] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    auth.me().then(({ data }) => {
+      if (cancelled) return
+      setUser(data?.user ?? null)
+      setChecking(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (checking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-paper">
+        <Spinner label="Checking session…" />
+      </div>
+    )
+  }
+
+  if (!user) return <LoginScreen onSignedIn={setUser} />
+
+  return (
+    <Dashboard
+      user={user}
+      onSignOut={() => {
+        auth.logout()
+        setUser(null)
+      }}
+      onUserUpdate={setUser}
+    />
+  )
+}
+
+function LoginScreen({ onSignedIn }: { onSignedIn: (user: SessionUser) => void }) {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    const { data, error } = await auth.login(username.trim(), password)
+    setBusy(false)
+    if (error || !data?.user) {
+      const code = error?.message ?? ''
+      setError(
+        code.includes('ADMIN_LOCKED')
+          ? 'Too many attempts. Try again in 15 minutes.'
+          : code.includes('INVALID_CREDENTIALS')
+            ? 'Wrong username or password.'
+            : 'Could not sign in. Please try again.'
       )
       return
     }
-    try {
-      sessionStorage.setItem(PASSCODE_KEY, passcode.trim())
-    } catch { /* private mode */ }
-    setAuthed(true)
+    onSignedIn(data.user)
   }
-
-  useEffect(() => {
-    // Auto-login once on mount when a stored passcode exists.
-    if (passcode && !authed) handleLogin()
-  }, [])
-
-  if (!authed) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-paper px-6">
-        <form onSubmit={handleLogin} className="w-full max-w-sm">
-          <p className="text-center text-xs uppercase tracking-widest2 text-clay">Admin</p>
-          <h1 className="mt-3 text-center font-serif text-3xl text-ink">Guest Manager</h1>
-          <input
-            type="password"
-            value={passcode}
-            onChange={(e) => setPasscode(e.target.value)}
-            placeholder="Admin passcode"
-            autoFocus
-            className="mt-8 w-full min-h-11 border border-ink/20 bg-transparent px-4 py-3 text-ink outline-none focus:border-ink/50"
-          />
-          {authError && (
-            <p role="alert" className="mt-2 text-xs text-rose-300">
-              {authError}
-            </p>
-          )}
-          <button
-            type="submit"
-            disabled={authBusy || !passcode.trim()}
-            className="mt-6 min-h-11 w-full border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
-            {authBusy ? 'Checking…' : 'Sign in'}
-          </button>
-        </form>
-      </div>
-    )
-  }
-
-  return <AdminDashboard passcode={passcode} onSignOut={() => {
-    try { sessionStorage.removeItem(PASSCODE_KEY) } catch { /* ignore */ }
-    setPasscode('')
-    setAuthed(false)
-  }} />
-}
-
-function AdminDashboard({ passcode, onSignOut }: { passcode: string; onSignOut: () => void }) {
-  const [tab, setTab] = useState<Tab>('guests')
-  const [slug, setSlug] = useState('sample-wedding')
 
   return (
-    <div className="min-h-screen bg-paper px-4 pb-24 pt-6 sm:px-8">
-      <header className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-widest2 text-clay">Admin</p>
-          <h1 className="font-serif text-2xl text-ink">Wedding Manager</h1>
+    <div className="flex min-h-screen flex-col items-center justify-center bg-paper px-6">
+      <form onSubmit={submit} className="w-full max-w-sm">
+        <p className="text-center text-xs uppercase tracking-widest2 text-clay">Admin</p>
+        <h1 className="mt-3 text-center font-serif text-3xl text-ink">Sign in</h1>
+        <div className="mt-8 space-y-4">
+          <Field label="Username">
+            <input
+              className={inputCls}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
+              autoFocus
+            />
+          </Field>
+          <Field label="Password">
+            <input
+              className={inputCls}
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+            />
+          </Field>
         </div>
-        <div className="flex items-center gap-3">
-          <label className="text-xs uppercase tracking-widest2 text-clay" htmlFor="admin-slug">
-            Invitation
-          </label>
-          <input
-            id="admin-slug"
-            value={slug}
-            onChange={(e) => setSlug(e.target.value.trim())}
-            className="min-h-9 w-44 border border-ink/20 bg-transparent px-3 py-2 text-sm text-ink outline-none focus:border-ink/50"
-          />
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="min-h-9 border border-ink/20 px-4 py-2 text-xs uppercase tracking-widest2 text-ink transition-colors hover:bg-ink hover:text-paper"
-          >
+        {error && (
+          <p role="alert" className="mt-3 text-xs text-rose-300">
+            {error}
+          </p>
+        )}
+        <button type="submit" className={`${btnPrimary} mt-6 w-full`} disabled={busy || !username || !password}>
+          {busy ? 'Signing in…' : 'Sign in'}
+        </button>
+      </form>
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* Dashboard shell                                                    */
+/* ================================================================== */
+
+function Dashboard({
+  user,
+  onSignOut,
+  onUserUpdate
+}: {
+  user: SessionUser
+  onSignOut: () => void
+  onUserUpdate: (user: SessionUser) => void
+}) {
+  const [tab, setTab] = useState<TabKey>('dashboard')
+  const [slug, setSlug] = useState<string | null>(null)
+  const [invitations, setInvitations] = useState<{ slug: string; bride_name: string; groom_name: string }[]>([])
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    api
+      .db.from<{ slug: string; bride_name: string; groom_name: string }>('invitations')
+      .select('slug, bride_name, groom_name')
+      .order('created_at', { ascending: true })
+      .then(({ data, error }) => {
+        if (cancelled) return
+        if (error) {
+          setLoadError(error.message)
+          return
+        }
+        const rows = data ?? []
+        setInvitations(rows)
+        setSlug(rows[0]?.slug ?? null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const title = useMemo(() => {
+    const current = invitations.find((row) => row.slug === slug)
+    return current ? `${current.bride_name} & ${current.groom_name}` : 'Wedding invitation'
+  }, [invitations, slug])
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-paper px-6 text-center">
+        <div>
+          <h1 className="font-serif text-2xl text-ink">Could not load the invitation</h1>
+          <p className="mt-2 text-xs text-ink/60">{loadError}</p>
+          <button className={`${btnGhost} mt-6`} onClick={onSignOut}>
             Sign out
           </button>
         </div>
-      </header>
+      </div>
+    )
+  }
 
-      <nav className="mx-auto mt-6 flex max-w-5xl gap-2 overflow-x-auto border-b border-line/70">
-        {(['guests', 'details', 'sections', 'pages', 'detail-items', 'venue-items', 'faq', 'gallery', 'events', 'registry'] as Tab[]).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={`-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-xs uppercase tracking-widest2 transition-colors sm:px-4 ${
-              tab === t ? 'border-clay text-ink' : 'border-transparent text-clay hover:text-ink'
-            }`}
-          >
-            {t === 'guests' ? 'Guest list' : t === 'events' ? 'Events' : t === 'registry' ? 'Registry' : t === 'pages' ? 'Pages' : t === 'detail-items' ? 'Detail Items' : t === 'venue-items' ? 'Venue Items' : t === 'faq' ? 'FAQ' : t}
-          </button>
-        ))}
-      </nav>
+  if (!slug) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-paper">
+        <Spinner label="Loading invitation…" />
+      </div>
+    )
+  }
 
-      <main className="mx-auto mt-8 max-w-5xl">
-        {tab === 'guests' && <GuestsTab passcode={passcode} slug={slug} />}
-        {tab === 'details' && <DetailsTab passcode={passcode} slug={slug} />}
-        {tab === 'sections' && <SectionsTab passcode={passcode} slug={slug} />}
-        {tab === 'pages' && <PagesTab passcode={passcode} slug={slug} />}
-        {tab === 'detail-items' && <PageItemsTab passcode={passcode} slug={slug} pageType="details" title="Detail Items" description="Custom items for the Details page (e.g. Smoking: No smoking, Drinking: No drinking)." />}
-        {tab === 'venue-items' && <PageItemsTab passcode={passcode} slug={slug} pageType="venue" title="Venue Items" description="Custom items for the Venue page (e.g. Parking, Dress code, Accommodation)." />}
-        {tab === 'faq' && <FaqTab passcode={passcode} slug={slug} />}
-        {tab === 'gallery' && <GalleryTab passcode={passcode} slug={slug} />}
-        {tab === 'events' && <EventsTab passcode={passcode} slug={slug} />}
-        {tab === 'registry' && <RegistryTab passcode={passcode} slug={slug} />}
-      </main>
+  return (
+    <div className="min-h-screen bg-paper">
+      <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 lg:flex-row lg:gap-10 lg:py-10">
+        {/* Sidebar / mobile nav */}
+        <aside className="lg:w-60 lg:shrink-0">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] uppercase tracking-widest2 text-clay">Admin</p>
+              <h1 className="mt-1 font-serif text-xl text-ink">{title}</h1>
+              <p className="mt-1 text-[11px] text-ink/50">Signed in as {user.username}</p>
+            </div>
+            <button className="text-[11px] uppercase tracking-widest2 text-clay underline lg:hidden" onClick={onSignOut}>
+              Sign out
+            </button>
+          </div>
+
+          {invitations.length > 1 && (
+            <div className="mt-4">
+              <Field label="Invitation">
+                <select className={inputCls} value={slug} onChange={(e) => setSlug(e.target.value)}>
+                  {invitations.map((row) => (
+                    <option key={row.slug} value={row.slug}>
+                      {row.bride_name} &amp; {row.groom_name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
+
+          <nav className="mt-6 space-y-5 lg:mt-8 lg:space-y-6">
+            {NAV.map((group) => (
+              <div key={group.group}>
+                <p className="text-[10px] uppercase tracking-widest2 text-clay/70">{group.group}</p>
+                <ul className="mt-2 space-y-1">
+                  {group.items.map((item) => (
+                    <li key={item.key}>
+                      <button
+                        onClick={() => setTab(item.key)}
+                        className={`w-full border-l-2 px-3 py-1.5 text-left text-xs transition-colors ${
+                          tab === item.key
+                            ? 'border-ink text-ink'
+                            : 'border-transparent text-ink/60 hover:border-ink/30 hover:text-ink'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            <button
+              onClick={onSignOut}
+              className="hidden w-full border-l-2 border-transparent px-3 py-1.5 text-left text-xs text-ink/50 hover:text-ink lg:block"
+            >
+              Sign out
+            </button>
+          </nav>
+        </aside>
+
+        <main className="min-w-0 flex-1 pb-16">
+          {tab === 'dashboard' && <DashboardTab slug={slug} onNavigate={setTab} />}
+          {tab === 'invitation' && <InvitationTab slug={slug} />}
+          {tab === 'sections' && <SectionsTab slug={slug} />}
+          {tab === 'pages' && <PagesTab slug={slug} />}
+          {tab === 'details-items' && <PageItemsTab slug={slug} pageType="details" />}
+          {tab === 'venue-items' && <PageItemsTab slug={slug} pageType="venue" />}
+          {tab === 'faq' && <FaqTab slug={slug} />}
+          {tab === 'gallery' && <GalleryTab slug={slug} />}
+          {tab === 'guests' && <GuestsTab slug={slug} />}
+          {tab === 'events' && <EventsTab slug={slug} />}
+          {tab === 'registry' && <RegistryTab slug={slug} />}
+          {tab === 'access' && <AccessTab user={user} onUserUpdate={onUserUpdate} />}
+        </main>
+      </div>
     </div>
   )
 }
 
-/* ---------------------------------- guests --------------------------------- */
+/* ================================================================== */
+/* Dashboard overview                                                 */
+/* ================================================================== */
 
-function GuestsTab({ passcode, slug }: { passcode: string; slug: string }) {
-  const [rows, setRows] = useState<AdminRsvpRow[] | null>(null)
-  const [summary, setSummary] = useState<AdminSummary | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
+interface Overview {
+  gallery: number
+  events: number
+  registry: number
+  faq: number
+  page_items: number
+  responses: number
+  attending_parties: number
+  total_guests: number
+  recent: { full_name: string; attendance_status: string; guest_count: number | null; submitted_at: string }[]
+}
 
-  const reload = useCallback(async () => {
-    setError(null)
-    const [listRes, sumRes] = await Promise.all([
-      supabase.rpc('admin_list_rsvps', { p_passcode: passcode, p_slug: slug }),
-      supabase.rpc('admin_summary', { p_passcode: passcode, p_slug: slug })
-    ])
-    if (listRes.error) {
-      setError(listRes.error.message.includes('ADMIN_BAD_PASSCODE') ? 'Session expired — sign in again.' : listRes.error.message)
-      setRows(null)
-      return
-    }
-    setRows((listRes.data ?? []) as AdminRsvpRow[])
-    if (!sumRes.error) setSummary(sumRes.data as AdminSummary)
-  }, [passcode, slug])
+function DashboardTab({ slug, onNavigate }: { slug: string; onNavigate: (tab: TabKey) => void }) {
+  const [data, setData] = useState<Overview | null>(null)
 
   useEffect(() => {
-    reload()
-  }, [reload])
+    let cancelled = false
+    api.rpc<Overview>('admin_overview', { p_slug: slug }).then(({ data }) => {
+      if (!cancelled) setData(data)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [slug])
 
-  async function removeRow(id: string) {
-    if (!confirm('Delete this RSVP? This cannot be undone.')) return
-    setBusyId(id)
-    await supabase.rpc('admin_delete_rsvp', { p_passcode: passcode, p_rsvp_id: id })
-    setBusyId(null)
-    reload()
-  }
+  if (!data) return <Spinner />
 
-  function exportCsv() {
-    if (!rows) return
-    const header = ['Name', 'Phone', 'Status', 'Guests', 'Coming From', 'Message', 'Submitted']
-    const lines = rows.map((r) =>
-      [r.full_name, r.phone ?? '', r.attendance_status, r.guest_count ?? '', r.coming_from ?? '', r.message ?? '', r.submitted_at]
-        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
-        .join(',')
-    )
-    const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `rsvps-${slug}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  if (error) return <p role="alert" className="text-sm text-rose-300">{error}</p>
-  if (!rows) return <p className="text-sm text-ink/60">Loading guest list…</p>
+  const stats: { label: string; value: number | string; tab: TabKey }[] = [
+    { label: 'RSVP responses', value: data.responses, tab: 'guests' },
+    { label: 'Attending parties', value: data.attending_parties, tab: 'guests' },
+    { label: 'Total guests', value: data.total_guests, tab: 'guests' },
+    { label: 'Gallery items', value: data.gallery, tab: 'gallery' },
+    { label: 'Events', value: data.events, tab: 'events' },
+    { label: 'Registry items', value: data.registry, tab: 'registry' }
+  ]
 
   return (
-    <div>
-      {summary && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="Attending (parties)" value={summary.attending_parties} />
-          <Stat label="Declined" value={summary.declined_parties} />
-          <Stat label="Total guests" value={summary.total_guests} />
-          <Stat label="RSVP status" value={summary.rsvp_enabled ? 'Open' : 'Closed'} />
-        </div>
-      )}
-
-      <div className="mt-6 flex justify-end">
-        <button
-          type="button"
-          onClick={exportCsv}
-          disabled={rows.length === 0}
-          className="min-h-10 border border-ink/20 px-5 py-2 text-xs uppercase tracking-widest2 text-ink transition-colors hover:bg-ink hover:text-paper disabled:opacity-40"
-        >
-          Export CSV
-        </button>
+    <div className="space-y-6">
+      <div>
+        <h2 className="font-serif text-3xl text-ink">Dashboard</h2>
+        <p className="mt-1 text-xs text-ink/60">Everything on your invitation, at a glance.</p>
       </div>
 
-      {rows.length === 0 ? (
-        <p className="mt-8 text-center text-sm text-ink/60">
-          No RSVPs yet. Guests' responses will appear here as they come in.
-        </p>
-      ) : (
-        <div className="mt-4 overflow-x-auto border border-line/70">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead>
-              <tr className="border-b border-line/70 text-xs uppercase tracking-widest2 text-clay">
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Phone</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Guests</th>
-                <th className="px-4 py-3">From</th>
-                <th className="px-4 py-3">Message</th>
-                <th className="px-4 py-3">Submitted</th>
-                <th className="px-4 py-3" aria-label="actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className="border-b border-line/40 last:border-0">
-                  <td className="px-4 py-3 text-ink">{r.full_name}</td>
-                  <td className="px-4 py-3 text-ink/80">{r.phone ?? '—'}</td>
-                  <td className="px-4 py-3">
-                    <span className={r.attendance_status === 'attending' ? 'text-emerald-300' : 'text-rose-300'}>
-                      {r.attendance_status === 'attending' ? 'Coming' : 'Not coming'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-ink/80">{r.guest_count ?? '—'}</td>
-                  <td className="px-4 py-3 text-ink/80">{r.coming_from ?? '—'}</td>
-                  <td className="max-w-[220px] truncate px-4 py-3 text-ink/70" title={r.message ?? ''}>
-                    {r.message ?? '—'}
-                  </td>
-                  <td className="px-4 py-3 text-ink/60">
-                    {new Date(r.submitted_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <button
-                      type="button"
-                      onClick={() => removeRow(r.id)}
-                      disabled={busyId === r.id}
-                      className="text-xs uppercase tracking-widest2 text-rose-300 hover:text-rose-200 disabled:opacity-40"
-                    >
-                      {busyId === r.id ? '…' : 'Delete'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {stats.map((stat) => (
+          <button key={stat.label} onClick={() => onNavigate(stat.tab)} className={`${card} text-left hover:border-ink/40`}>
+            <span className="block text-[10px] uppercase tracking-widest2 text-clay">{stat.label}</span>
+            <span className="mt-2 block font-serif text-3xl text-ink">{stat.value}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className={card}>
+        <CardHeader title="Latest RSVPs" description="The five most recent responses." />
+        {data.recent.length === 0 ? (
+          <p className="text-xs text-ink/50">No responses yet.</p>
+        ) : (
+          <ul className="divide-y divide-ink/10">
+            {data.recent.map((row, index) => (
+              <li key={`${row.full_name}-${index}`} className="flex items-center justify-between gap-3 py-2 text-sm">
+                <span className="truncate text-ink">{row.full_name}</span>
+                <span className="shrink-0 text-[11px] uppercase tracking-widest2 text-clay">
+                  {row.attendance_status === 'attending' ? `${row.guest_count ?? 1} attending` : 'Declined'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[
+          { label: 'Edit couple & event details', tab: 'invitation' as TabKey },
+          { label: 'Choose visible sections', tab: 'sections' as TabKey },
+          { label: 'Upload gallery photos', tab: 'gallery' as TabKey },
+          { label: 'Manage the guest list', tab: 'guests' as TabKey }
+        ].map((action) => (
+          <button key={action.label} onClick={() => onNavigate(action.tab)} className={`${btnGhost} justify-start`}>
+            {action.label}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
 
-function Stat({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div className="border border-line/70 bg-paperDeep/50 px-4 py-3">
-      <p className="text-[10px] uppercase tracking-widest2 text-clay">{label}</p>
-      <p className="mt-1 font-serif text-2xl text-ink">{value}</p>
-    </div>
-  )
-}
+/* ================================================================== */
+/* Invitation details                                                 */
+/* ================================================================== */
 
-/* --------------------------------- details --------------------------------- */
+type FieldType = 'text' | 'textarea' | 'date' | 'time' | 'datetime' | 'number' | 'select' | 'toggle'
 
-interface FieldDef {
+interface FieldSpec {
   key: string
   label: string
-  type: 'text' | 'date' | 'time' | 'datetime-local' | 'number' | 'checkbox' | 'textarea' | 'select'
+  type: FieldType
   hint?: string
   options?: { value: string; label: string }[]
 }
 
-const EDITABLE_FIELDS: FieldDef[] = [
-  { key: 'bride_name', label: 'Bride name', type: 'text' },
-  { key: 'groom_name', label: 'Groom name', type: 'text' },
-  { key: 'invitation_title', label: 'Invitation title', type: 'text', hint: 'Line above the names, e.g. “Together with our families”' },
-  { key: 'invitation_message', label: 'Couple message', type: 'textarea' },
-  { key: 'tagline', label: 'Tagline', type: 'textarea', hint: 'Shown below the hero, e.g. “We are getting married and would love for you to join us…”' },
-  { key: 'font_style', label: 'Name font style', type: 'select', hint: 'Beautiful cursive (default) or classic serif', options: [{ value: 'cursive', label: 'Beautiful cursive' }, { value: 'serif', label: 'Classic serif' }] },
-  { key: 'wedding_date', label: 'Wedding date', type: 'date' },
-  { key: 'wedding_time', label: 'Wedding time', type: 'time', hint: 'Leave blank if the time is not decided yet' },
-  { key: 'timezone', label: 'Timezone', type: 'text', hint: 'IANA name, e.g. Asia/Karachi' },
-  { key: 'venue_name', label: 'Venue name', type: 'text' },
-  { key: 'venue_address', label: 'Venue address', type: 'text' },
-  { key: 'map_url', label: 'Map link', type: 'text' },
-  { key: 'contact_name', label: 'Contact name', type: 'text' },
-  { key: 'contact_phone', label: 'Contact phone', type: 'text' },
-  { key: 'max_guests_per_rsvp', label: 'Max guests per RSVP', type: 'number' },
-  { key: 'rsvp_deadline', label: 'RSVP deadline', type: 'datetime-local', hint: 'Blank = no deadline' },
-  { key: 'rsvp_enabled', label: 'RSVP open', type: 'checkbox' },
-  { key: 'is_published', label: 'Published (visible to guests)', type: 'checkbox' }
+const FIELD_GROUPS: { title: string; description: string; fields: FieldSpec[] }[] = [
+  {
+    title: 'The couple',
+    description: 'Names as guests should see them.',
+    fields: [
+      { key: 'bride_name', label: 'Bride name', type: 'text' },
+      { key: 'groom_name', label: 'Groom name', type: 'text' },
+      { key: 'tagline', label: 'Tagline', type: 'text', hint: 'Small line above the names, e.g. “You are invited”.' },
+      { key: 'invitation_title', label: 'Invitation title', type: 'text' },
+      { key: 'invitation_message', label: 'Invitation message', type: 'textarea' }
+    ]
+  },
+  {
+    title: 'When and where',
+    description: 'The main ceremony details.',
+    fields: [
+      { key: 'wedding_date', label: 'Wedding date', type: 'date' },
+      { key: 'wedding_time', label: 'Wedding time', type: 'time' },
+      { key: 'timezone', label: 'Timezone', type: 'text', hint: 'IANA name, e.g. Asia/Riyadh' },
+      { key: 'venue_name', label: 'Venue name', type: 'text' },
+      { key: 'venue_address', label: 'Venue address', type: 'text' },
+      { key: 'map_url', label: 'Map link', type: 'text' },
+      { key: 'og_image_url', label: 'Share preview image URL', type: 'text', hint: 'Shown when the link is shared on WhatsApp or social media.' }
+    ]
+  },
+  {
+    title: 'Contact',
+    description: 'Who guests can reach with questions.',
+    fields: [
+      { key: 'contact_name', label: 'Contact name', type: 'text' },
+      { key: 'contact_phone', label: 'Contact phone', type: 'text' }
+    ]
+  },
+  {
+    title: 'RSVP',
+    description: 'Control the form and its deadline.',
+    fields: [
+      { key: 'rsvp_enabled', label: 'Accept RSVPs', type: 'toggle' },
+      { key: 'rsvp_deadline', label: 'RSVP deadline', type: 'datetime' },
+      { key: 'max_guests_per_rsvp', label: 'Max guests per RSVP', type: 'number' }
+    ]
+  },
+  {
+    title: 'Look and visibility',
+    description: 'How the page is styled and whether it is live.',
+    fields: [
+      {
+        key: 'font_style',
+        label: 'Name lettering',
+        type: 'select',
+        options: [
+          { value: 'cursive', label: 'Cursive' },
+          { value: 'serif', label: 'Serif' }
+        ]
+      },
+      { key: 'is_published', label: 'Invitation is published', type: 'toggle', hint: 'Turn off to hide the page from guests while you edit.' }
+    ]
+  }
 ]
 
-function DetailsTab({ passcode, slug }: { passcode: string; slug: string }) {
-  const [inv, setInv] = useState<Invitation | null>(null)
+function InvitationTab({ slug }: { slug: string }) {
+  const [invitation, setInvitation] = useState<Invitation | null>(null)
   const [draft, setDraft] = useState<Record<string, string | boolean>>({})
-  const [error, setError] = useState<string | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const reload = useCallback(async () => {
-    setError(null)
-    const { data, error: e } = await supabase
-      .from('invitations')
+  const load = useCallback(() => {
+    api.db
+      .from<Invitation>('invitations')
       .select('*')
       .eq('slug', slug)
       .maybeSingle<Invitation>()
-    if (e) {
-      setError(e.message)
-      return
-    }
-    if (!data) {
-      setError(`No invitation with slug "${slug}".`)
-      return
-    }
-    setInv(data)
-    const d: Record<string, string | boolean> = {}
-    for (const f of EDITABLE_FIELDS) {
-      const v = (data as unknown as Record<string, unknown>)[f.key]
-      if (f.type === 'checkbox') d[f.key] = Boolean(v)
-      else if (f.type === 'datetime-local') d[f.key] = v ? String(v).slice(0, 16) : ''
-      else if (f.type === 'time') d[f.key] = v ? String(v).slice(0, 5) : ''
-      else d[f.key] = v === null || v === undefined ? '' : String(v)
-    }
-    setDraft(d)
+      .then(({ data }) => {
+        if (!data) return
+        setInvitation(data)
+        const next: Record<string, string | boolean> = {}
+        for (const group of FIELD_GROUPS) {
+          for (const field of group.fields) {
+            const value = (data as unknown as Record<string, unknown>)[field.key]
+            if (field.type === 'toggle') next[field.key] = Boolean(value)
+            else if (field.type === 'datetime') next[field.key] = value ? String(value).slice(0, 16) : ''
+            else if (field.type === 'time') next[field.key] = value ? String(value).slice(0, 5) : ''
+            else next[field.key] = value === null || value === undefined ? '' : String(value)
+          }
+        }
+        setDraft(next)
+      })
   }, [slug])
 
-  useEffect(() => {
-    reload()
-  }, [reload])
+  useEffect(load, [load])
+
+  if (!invitation) return <Spinner />
 
   async function save() {
     setBusy(true)
-    setError(null)
     setStatus(null)
     const updates: Record<string, unknown> = {}
-    for (const f of EDITABLE_FIELDS) {
-      const current = (inv as unknown as Record<string, unknown>)[f.key]
-      const next = draft[f.key]
-      if (f.type === 'checkbox') {
-        if (Boolean(current) !== Boolean(next)) updates[f.key] = Boolean(next)
-      } else {
-        const str = String(next ?? '').trim()
-        const cur = current === null || current === undefined ? '' : String(current)
-        const normalized =
-          f.type === 'datetime-local' ? (str ? new Date(str).toISOString() : '') :
-          f.type === 'time' ? (str ? str + ':00' : '') : str
-        if (normalized !== cur) updates[f.key] = str === '' ? null : normalized
+    for (const group of FIELD_GROUPS) {
+      for (const field of group.fields) {
+        const value = draft[field.key]
+        if (field.type === 'toggle') updates[field.key] = Boolean(value)
+        else if (field.type === 'number') updates[field.key] = Number(value) || 1
+        else if (field.type === 'datetime') {
+          const text = String(value ?? '')
+          updates[field.key] = text ? new Date(text).toISOString() : null
+        } else updates[field.key] = value === '' ? null : value
       }
     }
-    if (Object.keys(updates).length === 0) {
-      setStatus('No changes.')
-      setBusy(false)
-      return
-    }
-    const { error: e } = await supabase.rpc('admin_update_invitation', {
-      p_passcode: passcode,
-      p_slug: slug,
-      p_updates: updates
-    })
+    const { error } = await api.rpc('admin_update_invitation', { p_slug: slug, p_updates: updates })
     setBusy(false)
-    if (e) {
-      setError(e.message.includes('FIELD_NOT_ALLOWED') ? 'A field was rejected by the server.' : e.message)
+    if (error) {
+      setStatus({ kind: 'error', text: error.message })
       return
     }
-    setStatus('Saved.')
-    reload()
+    setStatus({ kind: 'ok', text: 'Saved.' })
+    load()
   }
 
-  if (error && !inv) return <p role="alert" className="text-sm text-rose-300">{error}</p>
-  if (!inv) return <p className="text-sm text-ink/60">Loading…</p>
-
   return (
-    <div className="grid gap-5 sm:grid-cols-2">
-      {EDITABLE_FIELDS.map((f) => (
-        <div key={f.key} className={f.type === 'textarea' ? 'sm:col-span-2' : ''}>
-          {f.type === 'checkbox' ? (
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 border border-ink/20 px-4">
-              <input
-                type="checkbox"
-                checked={Boolean(draft[f.key])}
-                onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.checked }))}
-                className="h-4 w-4 accent-[#c9a877]"
-              />
-              <span className="text-xs uppercase tracking-widest2 text-clay">{f.label}</span>
-            </label>
-          ) : (
-            <>
-              <label htmlFor={`f-${f.key}`} className="mb-2 block text-xs uppercase tracking-widest2 text-clay">
-                {f.label}
-              </label>
-              {f.type === 'textarea' ? (
-                <textarea
-                  id={`f-${f.key}`}
-                  rows={3}
-                  value={String(draft[f.key] ?? '')}
-                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                  className={inputCls()}
-                />
-              ) : f.type === 'select' ? (
-                <select
-                  id={`f-${f.key}`}
-                  value={String(draft[f.key] ?? '')}
-                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                  className={inputCls()}
-                >
-                  {f.options?.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  id={`f-${f.key}`}
-                  type={f.type}
-                  value={String(draft[f.key] ?? '')}
-                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                  className={inputCls()}
-                />
-              )}
-            </>
-          )}
-          {f.hint && <p className="mt-1 text-[11px] text-ink/50">{f.hint}</p>}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">Couple &amp; event details</h2>
+          <p className="mt-1 text-xs text-ink/60">The core information guests see first.</p>
         </div>
+        <div className="flex items-center gap-3">
+          <Status message={status} />
+          <button className={btnPrimary} onClick={save} disabled={busy}>
+            {busy ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </div>
+
+      {FIELD_GROUPS.map((group) => (
+        <section key={group.title} className={card}>
+          <CardHeader title={group.title} description={group.description} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            {group.fields.map((field) => {
+              const value = draft[field.key]
+              if (field.type === 'toggle') {
+                return (
+                  <label key={field.key} className="flex items-center gap-3 py-2">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-ink"
+                      checked={Boolean(value)}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.checked }))}
+                    />
+                    <span className="text-sm text-ink">{field.label}</span>
+                  </label>
+                )
+              }
+              return (
+                <div key={field.key} className={field.type === 'textarea' ? 'sm:col-span-2' : ''}>
+                  <Field label={field.label} hint={field.hint}>
+                    {field.type === 'textarea' ? (
+                      <textarea
+                        className={`${inputCls} min-h-24`}
+                        value={String(value ?? '')}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      />
+                    ) : field.type === 'select' ? (
+                      <select
+                        className={inputCls}
+                        value={String(value ?? '')}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      >
+                        {field.options?.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        className={inputCls}
+                        type={
+                          field.type === 'date'
+                            ? 'date'
+                            : field.type === 'time'
+                              ? 'time'
+                              : field.type === 'datetime'
+                                ? 'datetime-local'
+                                : field.type === 'number'
+                                  ? 'number'
+                                  : 'text'
+                        }
+                        value={String(value ?? '')}
+                        onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                      />
+                    )}
+                  </Field>
+                </div>
+              )
+            })}
+          </div>
+        </section>
       ))}
 
-      <div className="sm:col-span-2">
-        {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
-        {status && <p className="text-sm text-emerald-300">{status}</p>}
-        <button
-          type="button"
-          onClick={save}
-          disabled={busy}
-          className="mt-2 min-h-11 border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-        >
+      <div className="flex justify-end">
+        <button className={btnPrimary} onClick={save} disabled={busy}>
           {busy ? 'Saving…' : 'Save changes'}
         </button>
       </div>
@@ -496,1300 +686,1220 @@ function DetailsTab({ passcode, slug }: { passcode: string; slug: string }) {
   )
 }
 
-/* --------------------------------- sections -------------------------------- */
+/* ================================================================== */
+/* Sections                                                           */
+/* ================================================================== */
 
-function SectionsTab({ passcode, slug }: { passcode: string; slug: string }) {
-  // Render ALL known section keys — not just rows that exist in the DB.
-  // Missing rows default to enabled (matching isSectionEnabled semantics).
-  const ALL_SECTION_KEYS: SectionKey[] = [
-    'hero', 'couple', 'message', 'countdown', 'details',
-    'venue', 'gallery', 'itinerary', 'rsvp', 'registry', 'contact', 'footer'
-  ]
-  const [rows, setRows] = useState<{ section_key: SectionKey; is_enabled: boolean }[] | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
+function SectionsTab({ slug }: { slug: string }) {
+  const [rows, setRows] = useState<{ section_key: SectionKey; is_enabled: boolean; sort_order: number }[] | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  const reload = useCallback(async () => {
-    const inv = await supabase.from('invitations').select('id').eq('slug', slug).maybeSingle()
-    if (!inv.data) return
-    const { data } = await supabase
-      .from('invitation_sections')
-      .select('section_key, is_enabled')
-      .eq('invitation_id', (inv.data as { id: string }).id)
-    const dbRows = (data ?? []) as { section_key: SectionKey; is_enabled: boolean }[]
-    // Merge: start with all known keys defaulting to enabled, override with DB values
-    const merged: { section_key: SectionKey; is_enabled: boolean }[] = ALL_SECTION_KEYS.map(key => {
-      const dbRow = dbRows.find(r => r.section_key === key)
-      return { section_key: key, is_enabled: dbRow ? dbRow.is_enabled : true }
-    })
-    setRows(merged)
+  const load = useCallback(() => {
+    api
+      .rpc<{ section_key: SectionKey; is_enabled: boolean; sort_order: number }[]>('admin_list_sections', { p_slug: slug })
+      .then(({ data }) => setRows(data ?? []))
   }, [slug])
 
-  useEffect(() => {
-    reload()
-  }, [reload])
+  useEffect(load, [load])
 
-  async function toggle(sectionKey: SectionKey, enabled: boolean) {
-    setStatus(null)
-    const { error } = await supabase.rpc('admin_update_section', {
-      p_passcode: passcode,
+  if (!rows) return <Spinner />
+
+  async function update(sectionKey: SectionKey, enabled: boolean, sortOrder?: number) {
+    const { error } = await api.rpc('admin_update_section', {
       p_slug: slug,
       p_section_key: sectionKey,
-      p_is_enabled: enabled
+      p_is_enabled: enabled,
+      p_sort_order: sortOrder ?? null
     })
     if (error) {
-      setStatus(error.message)
+      setStatus({ kind: 'error', text: error.message })
       return
     }
-    setStatus(`${SECTION_LABELS[sectionKey]} ${enabled ? 'enabled' : 'disabled'}.`)
-    reload()
+    setStatus({ kind: 'ok', text: 'Updated.' })
+    load()
   }
 
-  if (!rows) return <p className="text-sm text-ink/60">Loading…</p>
+  async function move(index: number, direction: -1 | 1) {
+    const target = rows?.[index + direction]
+    const current = rows?.[index]
+    if (!target || !current) return
+    await update(current.section_key, current.is_enabled, target.sort_order)
+    await update(target.section_key, target.is_enabled, current.sort_order)
+  }
 
   return (
-    <div>
-      <p className="text-sm text-ink/60">Show or hide each section of the invitation page.</p>
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
-        {rows.map((r) => (
-          <label key={r.section_key} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 border border-ink/20 px-4">
-            <span className="text-sm text-ink">{SECTION_LABELS[r.section_key] ?? r.section_key}</span>
-            <input
-              type="checkbox"
-              checked={r.is_enabled}
-              onChange={(e) => toggle(r.section_key, e.target.checked)}
-              className="h-4 w-4 accent-[#c9a877]"
-            />
-          </label>
-        ))}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">Sections on the page</h2>
+          <p className="mt-1 text-xs text-ink/60">Turn parts of the invitation on or off, and change their order.</p>
+        </div>
+        <Status message={status} />
       </div>
-      {status && <p className="mt-4 text-sm text-emerald-300">{status}</p>}
+
+      <div className={card}>
+        <ul className="divide-y divide-ink/10">
+          {[...rows].sort((a, b) => a.sort_order - b.sort_order).map((row, index) => (
+            <li key={row.section_key} className="flex items-center justify-between gap-4 py-3">
+              <div className="flex items-center gap-3">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-ink"
+                  checked={row.is_enabled}
+                  onChange={(e) => update(row.section_key, e.target.checked)}
+                />
+                <span className="text-sm text-ink">{SECTION_LABELS[row.section_key] ?? row.section_key}</span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  className="px-2 py-1 text-xs text-ink/50 hover:text-ink disabled:opacity-30"
+                  onClick={() => move(index, -1)}
+                  disabled={index === 0}
+                  aria-label="Move up"
+                >
+                  ↑
+                </button>
+                <button
+                  className="px-2 py-1 text-xs text-ink/50 hover:text-ink disabled:opacity-30"
+                  onClick={() => move(index, 1)}
+                  disabled={index === rows.length - 1}
+                  aria-label="Move down"
+                >
+                  ↓
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   )
 }
 
-/* ---------------------------------- gallery -------------------------------- */
+/* ================================================================== */
+/* Sub-page titles & buttons                                          */
+/* ================================================================== */
 
-function GalleryTab({ passcode, slug }: { passcode: string; slug: string }) {
-  const [items, setItems] = useState<{ id: string; image_url: string | null; alt_text: string | null; title: string | null; content_type: string | null; sort_order: number }[] | null>(null)
-  const [url, setUrl] = useState('')
-  const [alt, setAlt] = useState('')
-  const [title, setTitle] = useState('')
-  const [status, setStatus] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [uploading, setUploading] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+const PAGE_TYPES: { value: string; label: string }[] = [
+  { value: 'details', label: 'Details page' },
+  { value: 'venue', label: 'Venue page' },
+  { value: 'gallery', label: 'Gallery page' },
+  { value: 'faq', label: 'FAQ page' }
+]
 
-  // Web-displayable images + videos. HEIC/HEIF are deliberately rejected —
-  // they don't render reliably across all guest browsers.
-  const ALLOWED_TYPES = new Set([
-    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
-    'image/bmp', 'image/svg+xml',
-    'video/mp4', 'video/webm', 'video/quicktime'
-  ])
-  const MAX_BYTES = 50 * 1024 * 1024 // 50 MB (matches the storage bucket limit)
+function PagesTab({ slug }: { slug: string }) {
+  const [settings, setSettings] = useState<PageSettings[] | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, { button_label: string; page_title: string; page_subtitle: string; is_enabled: boolean; sort_order: string }>>({})
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  const reload = useCallback(async () => {
-    const inv = await supabase.from('invitations').select('id').eq('slug', slug).maybeSingle()
-    if (!inv.data) return
-    const { data } = await supabase
-      .from('gallery_items')
-      .select('id, image_url, alt_text, title, content_type, sort_order')
-      .eq('invitation_id', (inv.data as { id: string }).id)
-      .order('sort_order')
-    setItems((data ?? []) as { id: string; image_url: string | null; alt_text: string | null; title: string | null; content_type: string | null; sort_order: number }[])
+  const load = useCallback(() => {
+    api.rpc<PageSettings[]>('admin_list_page_settings', { p_slug: slug }).then(({ data }) => {
+      const rows = data ?? []
+      setSettings(rows)
+      const next: typeof drafts = {}
+      for (const pageType of PAGE_TYPES) {
+        const row = rows.find((item) => item.page_type === pageType.value)
+        next[pageType.value] = {
+          button_label: row?.button_label ?? pageType.label.replace(' page', ''),
+          page_title: row?.page_title ?? '',
+          page_subtitle: row?.page_subtitle ?? '',
+          is_enabled: row ? Boolean(row.is_enabled) : true,
+          sort_order: String(row?.sort_order ?? 0)
+        }
+      }
+      setDrafts(next)
+    })
   }, [slug])
 
-  useEffect(() => {
-    reload()
-  }, [reload])
+  useEffect(load, [load])
 
-  async function add() {
-    if (!url.trim()) return
-    setBusy(true)
-    setStatus(null)
-    const { error } = await supabase.rpc('admin_add_gallery_item', {
-      p_passcode: passcode,
+  if (!settings) return <Spinner />
+
+  async function save(pageType: string) {
+    const draft = drafts[pageType]
+    const { error } = await api.rpc('admin_save_page_settings', {
       p_slug: slug,
-      p_image_url: url.trim(),
-      p_alt_text: alt.trim() || null,
-      p_title: title.trim() || null
+      p_page_type: pageType,
+      p_button_label: draft.button_label || null,
+      p_page_title: draft.page_title || null,
+      p_page_subtitle: draft.page_subtitle || null,
+      p_is_enabled: draft.is_enabled,
+      p_sort_order: Number(draft.sort_order) || 0
     })
-    setBusy(false)
-    if (error) {
-      setStatus(error.message)
+    setStatus(error ? { kind: 'error', text: error.message } : { kind: 'ok', text: 'Saved.' })
+    if (!error) load()
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">Page titles &amp; buttons</h2>
+          <p className="mt-1 text-xs text-ink/60">Control the button label and heading for each sub-page.</p>
+        </div>
+        <Status message={status} />
+      </div>
+
+      {PAGE_TYPES.map((pageType) => {
+        const draft = drafts[pageType.value]
+        if (!draft) return null
+        return (
+          <section key={pageType.value} className={card}>
+            <CardHeader
+              title={pageType.label}
+              description="Leave a field blank to fall back to the default wording."
+              action={
+                <button className={btnGhost} onClick={() => save(pageType.value)}>
+                  Save
+                </button>
+              }
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Button label">
+                <input
+                  className={inputCls}
+                  value={draft.button_label}
+                  onChange={(e) => setDrafts((prev) => ({ ...prev, [pageType.value]: { ...prev[pageType.value], button_label: e.target.value } }))}
+                />
+              </Field>
+              <Field label="Page heading">
+                <input
+                  className={inputCls}
+                  value={draft.page_title}
+                  onChange={(e) => setDrafts((prev) => ({ ...prev, [pageType.value]: { ...prev[pageType.value], page_title: e.target.value } }))}
+                />
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Subtitle">
+                  <input
+                    className={inputCls}
+                    value={draft.page_subtitle}
+                    onChange={(e) => setDrafts((prev) => ({ ...prev, [pageType.value]: { ...prev[pageType.value], page_subtitle: e.target.value } }))}
+                  />
+                </Field>
+              </div>
+              <label className="flex items-center gap-3 py-2">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-ink"
+                  checked={draft.is_enabled}
+                  onChange={(e) => setDrafts((prev) => ({ ...prev, [pageType.value]: { ...prev[pageType.value], is_enabled: e.target.checked } }))}
+                />
+                <span className="text-sm text-ink">Show this page</span>
+              </label>
+            </div>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* Page items (details / venue)                                       */
+/* ================================================================== */
+
+function PageItemsTab({ slug, pageType }: { slug: string; pageType: 'details' | 'venue' }) {
+  const [items, setItems] = useState<AdminPageItem[] | null>(null)
+  const [draft, setDraft] = useState({ label: '', value: '' })
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  const load = useCallback(() => {
+    api
+      .rpc<AdminPageItem[]>('admin_list_page_items', { p_slug: slug, p_page_type: pageType })
+      .then(({ data }) => setItems(data ?? []))
+  }, [slug, pageType])
+
+  useEffect(load, [load])
+
+  if (!items) return <Spinner />
+
+  async function save() {
+    if (!draft.label.trim() || !draft.value.trim()) {
+      setStatus({ kind: 'error', text: 'Both a label and a value are required.' })
       return
     }
-    setUrl('')
-    setAlt('')
-    setTitle('')
-    setStatus('Photo added.')
-    reload()
+    const { error } = await api.rpc('admin_save_page_item', {
+      p_slug: slug,
+      p_item_id: editingId,
+      p_page_type: pageType,
+      p_label: draft.label,
+      p_value: draft.value,
+      p_sort_order: 0
+    })
+    if (error) {
+      setStatus({ kind: 'error', text: error.message })
+      return
+    }
+    setDraft({ label: '', value: '' })
+    setEditingId(null)
+    setStatus({ kind: 'ok', text: 'Saved.' })
+    load()
   }
+
+  async function remove(id: string) {
+    const { error } = await api.rpc('admin_delete_page_item', { p_item_id: id })
+    setStatus(error ? { kind: 'error', text: error.message } : { kind: 'ok', text: 'Removed.' })
+    load()
+  }
+
+  const title = pageType === 'details' ? 'Details page items' : 'Venue page items'
+  const description =
+    pageType === 'details'
+      ? 'Rows shown on the Details page, e.g. “Smoking — No smoking”.'
+      : 'Rows shown on the Venue page, e.g. “Parking — Free on site”.'
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">{title}</h2>
+          <p className="mt-1 text-xs text-ink/60">{description}</p>
+        </div>
+        <Status message={status} />
+      </div>
+
+      <section className={card}>
+        <CardHeader title={editingId ? 'Edit item' : 'Add an item'} />
+        <div className="grid gap-3 sm:grid-cols-[1fr_1.4fr_auto]">
+          <Field label="Label">
+            <input className={inputCls} value={draft.label} onChange={(e) => setDraft((prev) => ({ ...prev, label: e.target.value }))} />
+          </Field>
+          <Field label="Value">
+            <input className={inputCls} value={draft.value} onChange={(e) => setDraft((prev) => ({ ...prev, value: e.target.value }))} />
+          </Field>
+          <div className="flex items-end gap-2">
+            <button className={btnPrimary} onClick={save}>
+              {editingId ? 'Update' : 'Add'}
+            </button>
+            {editingId && (
+              <button className={btnGhost} onClick={() => { setEditingId(null); setDraft({ label: '', value: '' }) }}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className={card}>
+        {items.length === 0 ? (
+          <p className="text-xs text-ink/50">No items yet.</p>
+        ) : (
+          <ul className="divide-y divide-ink/10">
+            {items.map((item) => (
+              <li key={item.id} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] uppercase tracking-widest2 text-clay">{item.label}</p>
+                  <p className="truncate text-sm text-ink">{item.value}</p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    className="text-[11px] uppercase tracking-widest2 text-clay hover:text-ink"
+                    onClick={() => { setEditingId(item.id); setDraft({ label: item.label, value: item.value }) }}
+                  >
+                    Edit
+                  </button>
+                  <button className="text-[11px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => remove(item.id)}>
+                    Delete
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* FAQ                                                                */
+/* ================================================================== */
+
+function FaqTab({ slug }: { slug: string }) {
+  const [items, setItems] = useState<AdminFaqItem[] | null>(null)
+  const [draft, setDraft] = useState({ question: '', answer: '' })
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  const load = useCallback(() => {
+    api.rpc<AdminFaqItem[]>('admin_list_faq_items', { p_slug: slug }).then(({ data }) => setItems(data ?? []))
+  }, [slug])
+
+  useEffect(load, [load])
+
+  if (!items) return <Spinner />
+
+  async function save() {
+    if (!draft.question.trim() || !draft.answer.trim()) {
+      setStatus({ kind: 'error', text: 'Both a question and an answer are required.' })
+      return
+    }
+    const { error } = await api.rpc('admin_save_faq_item', {
+      p_slug: slug,
+      p_item_id: editingId,
+      p_question: draft.question,
+      p_answer: draft.answer,
+      p_sort_order: 0
+    })
+    if (error) {
+      setStatus({ kind: 'error', text: error.message })
+      return
+    }
+    setDraft({ question: '', answer: '' })
+    setEditingId(null)
+    setStatus({ kind: 'ok', text: 'Saved.' })
+    load()
+  }
+
+  async function remove(id: string) {
+    const { error } = await api.rpc('admin_delete_faq_item', { p_item_id: id })
+    setStatus(error ? { kind: 'error', text: error.message } : { kind: 'ok', text: 'Removed.' })
+    load()
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">FAQ</h2>
+          <p className="mt-1 text-xs text-ink/60">Questions guests commonly ask, with your answers.</p>
+        </div>
+        <Status message={status} />
+      </div>
+
+      <section className={card}>
+        <CardHeader title={editingId ? 'Edit question' : 'Add a question'} />
+        <div className="space-y-3">
+          <Field label="Question">
+            <input className={inputCls} value={draft.question} onChange={(e) => setDraft((prev) => ({ ...prev, question: e.target.value }))} />
+          </Field>
+          <Field label="Answer">
+            <textarea className={`${inputCls} min-h-24`} value={draft.answer} onChange={(e) => setDraft((prev) => ({ ...prev, answer: e.target.value }))} />
+          </Field>
+          <div className="flex gap-2">
+            <button className={btnPrimary} onClick={save}>
+              {editingId ? 'Update' : 'Add'}
+            </button>
+            {editingId && (
+              <button className={btnGhost} onClick={() => { setEditingId(null); setDraft({ question: '', answer: '' }) }}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <section className={card}>
+        {items.length === 0 ? (
+          <p className="text-xs text-ink/50">No questions yet.</p>
+        ) : (
+          <ul className="divide-y divide-ink/10">
+            {items.map((item) => (
+              <li key={item.id} className="py-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm text-ink">{item.question}</p>
+                    <p className="mt-1 text-xs text-ink/60">{item.answer}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <button
+                      className="text-[11px] uppercase tracking-widest2 text-clay hover:text-ink"
+                      onClick={() => { setEditingId(item.id); setDraft({ question: item.question, answer: item.answer }) }}
+                    >
+                      Edit
+                    </button>
+                    <button className="text-[11px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => remove(item.id)}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  )
+}
+
+/* ================================================================== */
+/* Gallery                                                            */
+/* ================================================================== */
+
+const ALLOWED_TYPES = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp', 'image/svg+xml',
+  'video/mp4', 'video/webm', 'video/quicktime'
+])
+const MAX_BYTES = 50 * 1024 * 1024
+
+interface GalleryRow {
+  id: string
+  storage_path: string
+  image_url: string | null
+  alt_text: string | null
+  title: string | null
+  content_type: string | null
+  sort_order: number
+}
+
+function GalleryTab({ slug }: { slug: string }) {
+  const [items, setItems] = useState<GalleryRow[] | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const load = useCallback(() => {
+    api.rpc<GalleryRow[]>('admin_list_gallery', { p_slug: slug }).then(({ data }) => setItems(data ?? []))
+  }, [slug])
+
+  useEffect(load, [load])
 
   async function uploadFiles(files: FileList | File[]) {
     const list = Array.from(files)
     if (list.length === 0) return
     setUploading(true)
     setStatus(null)
-    let added = 0
     for (const file of list) {
-      const msg = validateFile(file)
-      if (msg) {
-        setStatus(`${file.name}: ${msg}`)
+      if (!ALLOWED_TYPES.has(file.type)) {
+        setStatus({ kind: 'error', text: `${file.name}: unsupported file type.` })
         setUploading(false)
         return
       }
-      // 1. Upload the file directly to the Edge Function, which validates
-      //    the admin passcode and uploads to storage using the service role key.
-      const funcUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/upload-gallery-photo`
-      let uploadData: { path?: string; publicUrl?: string; contentType?: string; error?: string } | null = null
-      try {
-        const arrayBuffer = await file.arrayBuffer()
-        const uploadRes = await fetch(funcUrl, {
-          method: 'POST',
-          headers: {
-            'apikey': import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-            'Content-Type': file.type,
-            'x-passcode': passcode,
-            'x-slug': slug,
-            'x-content-type': file.type,
-          },
-          body: arrayBuffer,
-        })
-        uploadData = uploadRes.ok ? await uploadRes.json() : null
-        if (!uploadRes.ok || !uploadData) {
-          setStatus(`${file.name}: ${uploadData?.error || `upload failed (${uploadRes.status})`}`)
-          setUploading(false)
-          return
-        }
-      } catch (err) {
-        setStatus(`${file.name}: ${err instanceof Error ? err.message : 'network error during upload'}`)
+      if (file.size > MAX_BYTES) {
+        setStatus({ kind: 'error', text: `${file.name}: larger than 50 MB.` })
         setUploading(false)
         return
       }
-      // 2. Record the gallery item (passcode-gated RPC).
-      const { error: rpcErr } = await supabase.rpc('admin_add_uploaded_gallery_item', {
-        p_passcode: passcode,
+      const uploaded = await uploadMedia(file, slug)
+      if (uploaded.error || !uploaded.data) {
+        setStatus({ kind: 'error', text: `${file.name}: ${uploaded.error?.message ?? 'upload failed'}` })
+        setUploading(false)
+        return
+      }
+      const { error } = await api.rpc('admin_add_uploaded_gallery_item', {
         p_slug: slug,
-        p_storage_path: uploadData.path,
-        p_image_url: uploadData.publicUrl,
+        p_storage_path: uploaded.data.path,
+        p_image_url: uploaded.data.publicUrl,
         p_alt_text: file.name.replace(/\.[^.]+$/, ''),
-        p_content_type: uploadData.contentType,
+        p_content_type: uploaded.data.contentType,
         p_title: null,
         p_sort_order: 0
       })
-      if (rpcErr) {
-        setStatus(`${file.name}: ${rpcErr.message}`)
+      if (error) {
+        setStatus({ kind: 'error', text: `${file.name}: ${error.message}` })
         setUploading(false)
         return
       }
-      added++
     }
     setUploading(false)
-    setStatus(added > 0 ? `Uploaded ${added} item${added > 1 ? 's' : ''}.` : null)
-    reload()
-  }
-
-  function validateFile(file: File): string | null {
-    if (!ALLOWED_TYPES.has(file.type)) {
-      return 'unsupported type — use JPG, PNG, WebP, GIF, BMP, SVG, MP4, WebM or MOV (HEIC not supported).'
-    }
-    if (file.size > MAX_BYTES) {
-      return `file is too large — max 50 MB (this one is ${(file.size / (1024 * 1024)).toFixed(1)} MB).`
-    }
-    return null
+    setStatus({ kind: 'ok', text: 'Upload complete.' })
+    load()
   }
 
   async function remove(id: string) {
-    if (!confirm('Remove this photo from the gallery?')) return
-    await supabase.rpc('admin_delete_gallery_item', { p_passcode: passcode, p_item_id: id })
-    reload()
+    const { error } = await api.rpc('admin_delete_gallery_item', { p_item_id: id })
+    setStatus(error ? { kind: 'error', text: error.message } : { kind: 'ok', text: 'Removed.' })
+    load()
   }
 
-  async function moveItem(id: string, direction: 'up' | 'down') {
-    if (!items) return
-    const sorted = [...items].sort((a, b) => a.sort_order - b.sort_order)
-    const idx = sorted.findIndex((it) => it.id === id)
-    if (idx === -1) return
-    const swapIdx = direction === 'up' ? idx - 1 : idx + 1
-    if (swapIdx < 0 || swapIdx >= sorted.length) return
-    const item = sorted[idx]
-    const swap = sorted[swapIdx]
-    // Swap sort orders
-    await supabase.rpc('admin_update_gallery_sort', { p_passcode: passcode, p_item_id: item.id, p_sort_order: swap.sort_order })
-    await supabase.rpc('admin_update_gallery_sort', { p_passcode: passcode, p_item_id: swap.id, p_sort_order: item.sort_order })
-    reload()
+  async function move(index: number, direction: -1 | 1) {
+    const current = items?.[index]
+    const target = items?.[index + direction]
+    if (!current || !target) return
+    await api.rpc('admin_update_gallery_sort', { p_item_id: current.id, p_sort_order: target.sort_order })
+    await api.rpc('admin_update_gallery_sort', { p_item_id: target.id, p_sort_order: current.sort_order })
+    load()
   }
 
-  if (!items) {
-    return status
-      ? <p role="alert" className="text-sm text-rose-300">{status}</p>
-      : <p className="text-sm text-ink/60">Loading…</p>
+  async function setTitle(id: string, title: string) {
+    await api.rpc('admin_update_gallery_title', { p_item_id: id, p_title: title })
+    load()
   }
+
+  if (!items) return <Spinner />
 
   return (
-    <div>
-      {/* Upload from device — opens the photo picker on iPhone/Android, the
-          file dialog on Windows. accept without `capture` lets users choose
-          between camera and gallery on mobile. */}
-      <div className="border border-dashed border-ink/30 bg-paperDeep/30 p-6 text-center">
-        <p className="text-sm text-ink/70">Upload photos from your device</p>
-        <p className="mt-1 text-[11px] text-ink/50">JPG, PNG, WebP, GIF, BMP, SVG, MP4, WebM or MOV — up to 50 MB each.</p>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">Gallery</h2>
+          <p className="mt-1 text-xs text-ink/60">Photos and videos shown on the Gallery page. JPG, PNG, WebP, GIF, SVG, MP4 or MOV up to 50 MB.</p>
+        </div>
+        <Status message={status} />
+      </div>
+
+      <section className={card}>
+        <CardHeader
+          title="Add media"
+          description="You can select several files at once."
+          action={
+            <button className={btnPrimary} onClick={() => fileInput.current?.click()} disabled={uploading}>
+              {uploading ? 'Uploading…' : 'Choose files'}
+            </button>
+          }
+        />
         <input
-          ref={fileInputRef}
+          ref={fileInput}
           type="file"
-          accept="image/jpeg,image/png,image/webp,image/gif,image/bmp,image/svg+xml,video/mp4,video/webm,video/quicktime"
           multiple
-          className="sr-only"
+          accept={Array.from(ALLOWED_TYPES).join(',')}
+          className="hidden"
           onChange={(e) => {
-            if (e.target.files) {
-              const fileList = e.target.files
-              uploadFiles(fileList).catch(() => {}).finally(() => {
-                e.target.value = ''
-              })
-            }
+            if (e.target.files) uploadFiles(e.target.files)
+            e.target.value = ''
           }}
         />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={uploading}
-          className="mt-4 min-h-11 border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
+        <div
+          className="border border-dashed border-line/40 px-4 py-8 text-center text-xs text-ink/50"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault()
+            if (e.dataTransfer.files) uploadFiles(e.dataTransfer.files)
+          }}
         >
-          {uploading ? 'Uploading…' : 'Choose photos'}
-        </button>
-      </div>
+          Drag files here, or use the button above.
+        </div>
+      </section>
 
-      <div className="mt-6 flex items-center gap-3">
-        <div className="h-px flex-1 bg-line/50" />
-        <span className="text-xs uppercase tracking-widest2 text-clay">or paste a link</span>
-        <div className="h-px flex-1 bg-line/50" />
-      </div>
+      <section className={card}>
+        <CardHeader title={`${items.length} item${items.length === 1 ? '' : 's'}`} />
+        {items.length === 0 ? (
+          <p className="text-xs text-ink/50">Nothing uploaded yet.</p>
+        ) : (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {items.map((item, index) => {
+              const isVideo = (item.content_type ?? '').startsWith('video/')
+              return (
+                <figure key={item.id} className="border border-line/30 bg-ink/[0.04] p-2">
+                  <div className="relative aspect-square overflow-hidden bg-ink/5">
+                    {isVideo ? (
+                      <video src={item.image_url ?? mediaUrl(item.storage_path)} className="h-full w-full object-cover" muted />
+                    ) : (
+                      <img
+                        src={item.image_url ?? mediaUrl(item.storage_path)}
+                        alt={item.alt_text ?? ''}
+                        className="h-full w-full object-cover"
+                        loading="lazy"
+                      />
+                    )}
+                  </div>
+                  <input
+                    className="mt-2 w-full border border-ink/15 bg-transparent px-2 py-1 text-xs text-ink"
+                    defaultValue={item.title ?? ''}
+                    placeholder="Caption (optional)"
+                    onBlur={(e) => {
+                      if (e.target.value !== (item.title ?? '')) setTitle(item.id, e.target.value)
+                    }}
+                  />
+                  <div className="mt-2 flex items-center justify-between text-[10px] uppercase tracking-widest2 text-clay">
+                    <div className="flex gap-1">
+                      <button onClick={() => move(index, -1)} disabled={index === 0} className="px-1 disabled:opacity-30" aria-label="Move earlier">
+                        ↑
+                      </button>
+                      <button onClick={() => move(index, 1)} disabled={index === items.length - 1} className="px-1 disabled:opacity-30" aria-label="Move later">
+                        ↓
+                      </button>
+                    </div>
+                    <button className="text-rose-300 hover:text-rose-200" onClick={() => remove(item.id)}>
+                      Delete
+                    </button>
+                  </div>
+                </figure>
+              )
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
 
-      <p className="mt-4 text-sm text-ink/60">
-        Paste a public image URL (e.g. an upload to the Supabase <code>gallery</code> bucket or any photo host).
-      </p>
-      <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_150px_150px_auto]">
-        <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/photo.jpg" className={inputCls()} />
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title (optional)" className={inputCls()} />
-        <input value={alt} onChange={(e) => setAlt(e.target.value)} placeholder="Alt text (optional)" className={inputCls()} />
-        <button
-          type="button"
-          onClick={add}
-          disabled={busy || !url.trim()}
-          className="min-h-11 border border-ink bg-ink px-6 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-        >
-          {busy ? 'Adding…' : 'Add photo'}
-        </button>
-      </div>
-      {status && <p className="mt-3 text-sm text-emerald-300">{status}</p>}
+/* ================================================================== */
+/* Guests / RSVPs                                                     */
+/* ================================================================== */
 
-      {items.length > 0 && (
+function GuestsTab({ slug }: { slug: string }) {
+  const [rows, setRows] = useState<AdminRsvpRow[] | null>(null)
+  const [summary, setSummary] = useState<AdminSummary | null>(null)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<'all' | 'attending' | 'not_attending'>('all')
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  const load = useCallback(() => {
+    Promise.all([
+      api.rpc<AdminRsvpRow[]>('admin_list_rsvps', { p_slug: slug }),
+      api.rpc<AdminSummary>('admin_summary', { p_slug: slug })
+    ]).then(([list, stats]) => {
+      setRows(list.data ?? [])
+      setSummary(stats.data)
+    })
+  }, [slug])
+
+  useEffect(load, [load])
+
+  const visible = useMemo(() => {
+    const term = query.trim().toLowerCase()
+    return (rows ?? []).filter((row) => {
+      if (filter !== 'all' && row.attendance_status !== filter) return false
+      if (!term) return true
+      return (
+        row.full_name.toLowerCase().includes(term) ||
+        (row.phone ?? '').toLowerCase().includes(term) ||
+        (row.coming_from ?? '').toLowerCase().includes(term)
+      )
+    })
+  }, [rows, query, filter])
+
+  if (!rows) return <Spinner />
+
+  async function remove(id: string) {
+    const { error } = await api.rpc('admin_delete_rsvp', { p_rsvp_id: id })
+    setStatus(error ? { kind: 'error', text: error.message } : { kind: 'ok', text: 'Response deleted.' })
+    load()
+  }
+
+  function exportCsv() {
+    const header = ['Name', 'Phone', 'Attending', 'Guests', 'Coming from', 'Message', 'Submitted']
+    const lines = visible.map((row) =>
+      [
+        row.full_name,
+        row.phone ?? '',
+        row.attendance_status === 'attending' ? 'Yes' : 'No',
+        row.guest_count ?? '',
+        row.coming_from ?? '',
+        (row.message ?? '').replace(/\s+/g, ' '),
+        row.submitted_at
+      ]
+        .map((value) => `"${String(value).replace(/"/g, '""')}"`)
+        .join(',')
+    )
+    const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `rsvps-${slug}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="mb-3 text-xs text-ink/50">
-            The first item by sort order appears in the large highlighted spot. Use the arrows to reorder.
-          </p>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {items.map((it, i) => (
-              <div key={it.id} className="group relative border border-line/70">
-                {(it.content_type || '').startsWith('video/') ? (
-                  <video
-                    src={it.image_url ?? ''}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="aspect-[3/4] w-full object-cover"
-                  />
-                ) : (
-                  <img
-                    src={it.image_url ?? ''}
-                    alt={it.alt_text ?? 'Gallery photo'}
-                    className="aspect-[3/4] w-full object-cover"
-                    loading="lazy"
-                  />
-                )}
-                {i === 0 && (
-                  <span className="absolute left-2 top-2 border border-gold/50 bg-paper/90 px-2 py-0.5 text-[10px] uppercase tracking-widest2 text-gold">
-                    Featured
-                  </span>
-                )}
-                <div className="absolute right-2 top-2 flex flex-col gap-1">
-                  <button
-                    type="button"
-                    onClick={() => moveItem(it.id, 'up')}
-                    disabled={i === 0}
-                    className="border border-ink/30 bg-paper/90 px-2 py-0.5 text-[10px] uppercase tracking-widest2 text-ink/70 opacity-0 transition-opacity hover:text-ink disabled:opacity-30 group-hover:opacity-100"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveItem(it.id, 'down')}
-                    disabled={i === items.length - 1}
-                    className="border border-ink/30 bg-paper/90 px-2 py-0.5 text-[10px] uppercase tracking-widest2 text-ink/70 opacity-0 transition-opacity hover:text-ink disabled:opacity-30 group-hover:opacity-100"
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => remove(it.id)}
-                    className="border border-ink/30 bg-paper/90 px-2 py-0.5 text-[10px] uppercase tracking-widest2 text-rose-300 opacity-0 transition-opacity hover:text-rose-200 group-hover:opacity-100"
-                  >
-                    ✕
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  defaultValue={it.title ?? ''}
-                  placeholder="Title…"
-                  onBlur={async (e) => {
-                    const val = e.target.value.trim()
-                    if (val === (it.title ?? '')) return
-                    await supabase.rpc('admin_update_gallery_title', { p_passcode: passcode, p_item_id: it.id, p_title: val })
-                    reload()
-                  }}
-                  className="w-full border-t border-line/40 bg-transparent px-2 py-1.5 text-xs text-ink outline-none placeholder:text-ink/30"
-                />
-              </div>
-            ))}
-          </div>
+          <h2 className="font-serif text-3xl text-ink">RSVP list</h2>
+          <p className="mt-1 text-xs text-ink/60">Every guest response, newest first.</p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Status message={status} />
+          <button className={btnGhost} onClick={exportCsv}>
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      {summary && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            { label: 'Attending parties', value: summary.attending_parties },
+            { label: 'Declined', value: summary.declined_parties },
+            { label: 'Total guests', value: summary.total_guests },
+            { label: 'RSVP open', value: summary.rsvp_enabled ? 'Yes' : 'No' }
+          ].map((stat) => (
+            <div key={stat.label} className={card}>
+              <span className="block text-[10px] uppercase tracking-widest2 text-clay">{stat.label}</span>
+              <span className="mt-2 block font-serif text-2xl text-ink">{stat.value}</span>
+            </div>
+          ))}
         </div>
       )}
+
+      <section className={card}>
+        <div className="mb-4 flex flex-wrap gap-3">
+          <input
+            className={`${inputCls} max-w-xs`}
+            placeholder="Search name, phone or city"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <select className={`${inputCls} max-w-[12rem]`} value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)}>
+            <option value="all">Everyone</option>
+            <option value="attending">Attending</option>
+            <option value="not_attending">Not attending</option>
+          </select>
+        </div>
+
+        {visible.length === 0 ? (
+          <p className="text-xs text-ink/50">No responses match.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-ink/15 text-[10px] uppercase tracking-widest2 text-clay">
+                  <th className="py-2 pr-3">Name</th>
+                  <th className="py-2 pr-3">Phone</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 pr-3">Guests</th>
+                  <th className="py-2 pr-3">Coming from</th>
+                  <th className="py-2 pr-3">Message</th>
+                  <th className="py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((row) => (
+                  <tr key={row.id} className="border-b border-ink/10 align-top">
+                    <td className="py-2 pr-3 text-ink">{row.full_name}</td>
+                    <td className="py-2 pr-3 text-ink/70">{row.phone ?? '—'}</td>
+                    <td className="py-2 pr-3">
+                      <span className={row.attendance_status === 'attending' ? 'text-emerald-300' : 'text-rose-300'}>
+                        {row.attendance_status === 'attending' ? 'Attending' : 'Declined'}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-3 text-ink/70">{row.guest_count ?? '—'}</td>
+                    <td className="py-2 pr-3 text-ink/70">{row.coming_from ?? '—'}</td>
+                    <td className="max-w-[16rem] py-2 pr-3 text-ink/60">{row.message ?? '—'}</td>
+                    <td className="py-2 text-right">
+                      <button className="text-[10px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => remove(row.id)}>
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   )
 }
 
-function inputCls(hasError = false) {
-  return `w-full min-h-11 border bg-transparent px-4 py-3 text-sm text-ink outline-none transition-colors ${
-    hasError ? 'border-rose-400' : 'border-ink/20 focus:border-ink/50'
-  }`
+/* ================================================================== */
+/* Events / itinerary                                                 */
+/* ================================================================== */
+
+const EMPTY_EVENT = {
+  title: '',
+  description: '',
+  event_date: '',
+  event_time: '',
+  timezone: 'Asia/Riyadh',
+  venue_name: '',
+  venue_address: '',
+  map_url: '',
+  dress_code: ''
 }
 
-/* ---------------------------------- events --------------------------------- */
-
-const EVENT_FIELDS: FieldDef[] = [
-  { key: 'title', label: 'Event title', type: 'text', hint: 'e.g. Mehndi, Barat, Walima' },
-  { key: 'description', label: 'Description', type: 'textarea' },
-  { key: 'event_date', label: 'Date', type: 'date', hint: 'Leave blank if TBD' },
-  { key: 'event_time', label: 'Time', type: 'time', hint: 'Leave blank if TBD' },
-  { key: 'timezone', label: 'Timezone', type: 'text', hint: 'IANA name, e.g. Asia/Karachi' },
-  { key: 'venue_name', label: 'Venue name', type: 'text' },
-  { key: 'venue_address', label: 'Venue address', type: 'text' },
-  { key: 'map_url', label: 'Map link', type: 'text' },
-  { key: 'dress_code', label: 'Dress code', type: 'text', hint: 'e.g. Formal, Traditional' },
-  { key: 'sort_order', label: 'Sort order', type: 'number', hint: 'Lower appears first' }
-]
-
-function EventsTab({ passcode, slug }: { passcode: string; slug: string }) {
+function EventsTab({ slug }: { slug: string }) {
   const [events, setEvents] = useState<AdminWeddingEvent[] | null>(null)
-  const [editing, setEditing] = useState<AdminWeddingEvent | null>(null)
-  const [draft, setDraft] = useState<Record<string, string>>({})
-  const [status, setStatus] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useState<Record<string, string>>({ ...EMPTY_EVENT })
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  const reload = useCallback(async () => {
-    const { data, error } = await supabase.rpc('admin_list_wedding_events', {
-      p_passcode: passcode,
-      p_slug: slug
-    })
-    if (error) {
-      setStatus(error.message)
-      return
-    }
-    setEvents((data ?? []) as AdminWeddingEvent[])
-  }, [passcode, slug])
+  const load = useCallback(() => {
+    api.rpc<AdminWeddingEvent[]>('admin_list_wedding_events', { p_slug: slug }).then(({ data }) => setEvents(data ?? []))
+  }, [slug])
 
-  useEffect(() => {
-    reload()
-  }, [reload])
+  useEffect(load, [load])
 
-  function startEdit(event: AdminWeddingEvent | null) {
-    setEditing(event ?? ({} as AdminWeddingEvent))
-    setStatus(null)
-    const d: Record<string, string> = {}
-    for (const f of EVENT_FIELDS) {
-      const v = event ? (event as unknown as Record<string, unknown>)[f.key] : null
-      d[f.key] = v === null || v === undefined ? '' : String(v)
-    }
-    setDraft(d)
-  }
+  if (!events) return <Spinner />
 
   async function save() {
-    setBusy(true)
-    setStatus(null)
-    const payload: Record<string, unknown> = {}
-    for (const f of EVENT_FIELDS) {
-      const str = String(draft[f.key] ?? '').trim()
-      payload[f.key] = str === '' ? null : str
-    }
-    // Ensure title is present
-    if (!payload.title) {
-      setStatus('Title is required.')
-      setBusy(false)
+    if (!draft.title.trim()) {
+      setStatus({ kind: 'error', text: 'A title is required.' })
       return
     }
-    const { error } = await supabase.rpc('admin_save_wedding_event', {
-      p_passcode: passcode,
+    const { error } = await api.rpc('admin_save_wedding_event', {
       p_slug: slug,
-      p_event_id: editing?.id ?? null,
-      p_payload: payload
+      p_event_id: editingId,
+      p_payload: draft
     })
-    setBusy(false)
     if (error) {
-      setStatus(error.message)
+      setStatus({ kind: 'error', text: error.message })
       return
     }
-    setEditing(null)
-    setStatus(editing ? 'Event updated.' : 'Event added.')
-    reload()
+    setDraft({ ...EMPTY_EVENT })
+    setEditingId(null)
+    setStatus({ kind: 'ok', text: 'Saved.' })
+    load()
   }
 
   async function remove(id: string) {
-    if (!confirm('Delete this event? This cannot be undone.')) return
-    await supabase.rpc('admin_delete_wedding_event', { p_passcode: passcode, p_event_id: id })
-    reload()
+    const { error } = await api.rpc('admin_delete_wedding_event', { p_event_id: id })
+    setStatus(error ? { kind: 'error', text: error.message } : { kind: 'ok', text: 'Removed.' })
+    load()
   }
 
-  if (!events) {
-    return status
-      ? <p role="alert" className="text-sm text-rose-300">{status}</p>
-      : <p className="text-sm text-ink/60">Loading…</p>
-  }
+  const fields: { key: keyof typeof EMPTY_EVENT; label: string; type?: string }[] = [
+    { key: 'title', label: 'Title' },
+    { key: 'event_date', label: 'Date', type: 'date' },
+    { key: 'event_time', label: 'Time', type: 'time' },
+    { key: 'timezone', label: 'Timezone' },
+    { key: 'venue_name', label: 'Venue name' },
+    { key: 'venue_address', label: 'Venue address' },
+    { key: 'map_url', label: 'Map link' },
+    { key: 'dress_code', label: 'Dress code' }
+  ]
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-ink/60">Manage the events shown in the Pakistan itinerary.</p>
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => startEdit(null)}
-            className="min-h-10 border border-ink bg-ink px-5 py-2 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90"
-          >
-            Add event
-          </button>
-        )}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">Events / itinerary</h2>
+          <p className="mt-1 text-xs text-ink/60">Multi-day celebrations such as Mehndi, Barat or Walima.</p>
+        </div>
+        <Status message={status} />
       </div>
 
-      {editing && (
-        <div className="mt-6 border border-line/70 bg-paperDeep/30 p-6">
-          <h3 className="font-serif text-xl text-ink">{editing?.id ? 'Edit event' : 'New event'}</h3>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {EVENT_FIELDS.map((f) => (
-              <div key={f.key} className={f.type === 'textarea' ? 'sm:col-span-2' : ''}>
-                <label htmlFor={`e-${f.key}`} className="mb-2 block text-xs uppercase tracking-widest2 text-clay">
-                  {f.label}
-                </label>
-                {f.type === 'textarea' ? (
-                  <textarea
-                    id={`e-${f.key}`}
-                    rows={3}
-                    value={String(draft[f.key] ?? '')}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                    className={inputCls()}
-                  />
-                ) : (
-                  <input
-                    id={`e-${f.key}`}
-                    type={f.type}
-                    value={String(draft[f.key] ?? '')}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                    className={inputCls()}
-                  />
-                )}
-                {f.hint && <p className="mt-1 text-[11px] text-ink/50">{f.hint}</p>}
-              </div>
-            ))}
+      <section className={card}>
+        <CardHeader title={editingId ? 'Edit event' : 'Add an event'} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          {fields.map((field) => (
+            <Field key={field.key} label={field.label}>
+              <input
+                className={inputCls}
+                type={field.type ?? 'text'}
+                value={draft[field.key] ?? ''}
+                onChange={(e) => setDraft((prev) => ({ ...prev, [field.key]: e.target.value }))}
+              />
+            </Field>
+          ))}
+          <div className="sm:col-span-2">
+            <Field label="Description">
+              <textarea
+                className={`${inputCls} min-h-20`}
+                value={draft.description}
+                onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+              />
+            </Field>
           </div>
-          <div className="mt-5 flex gap-3">
-            <button
-              type="button"
-              onClick={save}
-              disabled={busy}
-              className="min-h-11 border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? 'Saving…' : 'Save event'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditing(null)}
-              className="min-h-11 border border-ink/20 px-6 py-3 text-xs uppercase tracking-widest2 text-ink transition-colors hover:bg-ink/10"
-            >
+        </div>
+        <div className="mt-4 flex gap-2">
+          <button className={btnPrimary} onClick={save}>
+            {editingId ? 'Update event' : 'Add event'}
+          </button>
+          {editingId && (
+            <button className={btnGhost} onClick={() => { setEditingId(null); setDraft({ ...EMPTY_EVENT }) }}>
               Cancel
             </button>
-          </div>
-          {status && <p className="mt-3 text-sm text-rose-300">{status}</p>}
+          )}
         </div>
-      )}
+      </section>
 
-      {status && !editing && <p className="mt-4 text-sm text-emerald-300">{status}</p>}
-
-      {events.length > 0 && !editing && (
-        <div className="mt-6 space-y-3">
-          {events.map((event) => (
-            <div key={event.id} className="flex items-start justify-between gap-4 border border-line/40 px-5 py-4">
-              <div>
-                <p className="font-serif text-lg text-ink">{event.title}</p>
-                {event.event_date && (
-                  <p className="mt-1 text-xs text-clay">
-                    {event.event_date}{event.event_time ? ` · ${String(event.event_time).slice(0, 5)}` : ''}
-                    {event.venue_name ? ` · ${event.venue_name}` : ''}
+      <section className={card}>
+        {events.length === 0 ? (
+          <p className="text-xs text-ink/50">No events yet.</p>
+        ) : (
+          <ul className="divide-y divide-ink/10">
+            {events.map((event) => (
+              <li key={event.id} className="flex items-start justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm text-ink">{event.title}</p>
+                  <p className="mt-0.5 text-xs text-ink/60">
+                    {[event.event_date, event.event_time?.slice(0, 5), event.venue_name].filter(Boolean).join(' · ') || 'No date set'}
                   </p>
-                )}
-                {event.description && (
-                  <p className="mt-1 text-xs text-ink/60 line-clamp-2">{event.description}</p>
-                )}
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => startEdit(event)}
-                  className="text-xs uppercase tracking-widest2 text-clay hover:text-ink"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => remove(event.id)}
-                  className="text-xs uppercase tracking-widest2 text-rose-300 hover:text-rose-200"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {events.length === 0 && !editing && (
-        <p className="mt-8 text-center text-sm text-ink/60">
-          No events yet. Add your first event (Mehndi, Barat, Walima, etc.).
-        </p>
-      )}
-    </div>
-  )
-}
-
-/* --------------------------------- registry -------------------------------- */
-
-const REGISTRY_FIELDS: FieldDef[] = [
-  { key: 'title', label: 'Title', type: 'text', hint: 'e.g. Amazon Registry, Honeyfund' },
-  { key: 'description', label: 'Description', type: 'textarea' },
-  { key: 'url', label: 'Link URL', type: 'text' },
-  { key: 'button_label', label: 'Button label', type: 'text', hint: 'Defaults to “View registry”' },
-  { key: 'image_url', label: 'Image URL', type: 'text', hint: 'Optional preview image' },
-  { key: 'sort_order', label: 'Sort order', type: 'number', hint: 'Lower appears first' }
-]
-
-function RegistryTab({ passcode, slug }: { passcode: string; slug: string }) {
-  const [items, setItems] = useState<AdminRegistryItem[] | null>(null)
-  const [editing, setEditing] = useState<AdminRegistryItem | null>(null)
-  const [draft, setDraft] = useState<Record<string, string>>({})
-  const [status, setStatus] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const reload = useCallback(async () => {
-    const { data, error } = await supabase.rpc('admin_list_registry_items', {
-      p_passcode: passcode,
-      p_slug: slug
-    })
-    if (error) {
-      setStatus(error.message)
-      return
-    }
-    setItems((data ?? []) as AdminRegistryItem[])
-  }, [passcode, slug])
-
-  useEffect(() => {
-    reload()
-  }, [reload])
-
-  function startEdit(item: AdminRegistryItem | null) {
-    setEditing(item ?? ({} as AdminRegistryItem))
-    setStatus(null)
-    const d: Record<string, string> = {}
-    for (const f of REGISTRY_FIELDS) {
-      const v = item ? (item as unknown as Record<string, unknown>)[f.key] : null
-      d[f.key] = v === null || v === undefined ? '' : String(v)
-    }
-    setDraft(d)
-  }
-
-  async function save() {
-    setBusy(true)
-    setStatus(null)
-    const payload: Record<string, unknown> = {}
-    for (const f of REGISTRY_FIELDS) {
-      const str = String(draft[f.key] ?? '').trim()
-      payload[f.key] = str === '' ? null : str
-    }
-    if (!payload.title) {
-      setStatus('Title is required.')
-      setBusy(false)
-      return
-    }
-    if (!payload.url) {
-      setStatus('URL is required.')
-      setBusy(false)
-      return
-    }
-    const { error } = await supabase.rpc('admin_save_registry_item', {
-      p_passcode: passcode,
-      p_slug: slug,
-      p_item_id: editing?.id ?? null,
-      p_payload: payload
-    })
-    setBusy(false)
-    if (error) {
-      setStatus(error.message)
-      return
-    }
-    setEditing(null)
-    setStatus(editing ? 'Registry item updated.' : 'Registry item added.')
-    reload()
-  }
-
-  async function remove(id: string) {
-    if (!confirm('Delete this registry item? This cannot be undone.')) return
-    await supabase.rpc('admin_delete_registry_item', { p_passcode: passcode, p_item_id: id })
-    reload()
-  }
-
-  if (!items) {
-    return status
-      ? <p role="alert" className="text-sm text-rose-300">{status}</p>
-      : <p className="text-sm text-ink/60">Loading…</p>
-  }
-
-  return (
-    <div>
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-ink/60">Manage the wedding registry links shown to guests.</p>
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => startEdit(null)}
-            className="min-h-10 border border-ink bg-ink px-5 py-2 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90"
-          >
-            Add registry
-          </button>
-        )}
-      </div>
-
-      {editing && (
-        <div className="mt-6 border border-line/70 bg-paperDeep/30 p-6">
-          <h3 className="font-serif text-xl text-ink">{editing?.id ? 'Edit registry item' : 'New registry item'}</h3>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {REGISTRY_FIELDS.map((f) => (
-              <div key={f.key} className={f.type === 'textarea' ? 'sm:col-span-2' : ''}>
-                <label htmlFor={`r-${f.key}`} className="mb-2 block text-xs uppercase tracking-widest2 text-clay">
-                  {f.label}
-                </label>
-                {f.type === 'textarea' ? (
-                  <textarea
-                    id={`r-${f.key}`}
-                    rows={3}
-                    value={String(draft[f.key] ?? '')}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                    className={inputCls()}
-                  />
-                ) : (
-                  <input
-                    id={`r-${f.key}`}
-                    type={f.type}
-                    value={String(draft[f.key] ?? '')}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                    className={inputCls()}
-                  />
-                )}
-                {f.hint && <p className="mt-1 text-[11px] text-ink/50">{f.hint}</p>}
-              </div>
-            ))}
-          </div>
-          <div className="mt-5 flex gap-3">
-            <button
-              type="button"
-              onClick={save}
-              disabled={busy}
-              className="min-h-11 border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? 'Saving…' : 'Save item'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditing(null)}
-              className="min-h-11 border border-ink/20 px-6 py-3 text-xs uppercase tracking-widest2 text-ink transition-colors hover:bg-ink/10"
-            >
-              Cancel
-            </button>
-          </div>
-          {status && <p className="mt-3 text-sm text-rose-300">{status}</p>}
-        </div>
-      )}
-
-      {status && !editing && <p className="mt-4 text-sm text-emerald-300">{status}</p>}
-
-      {items.length > 0 && !editing && (
-        <div className="mt-6 space-y-3">
-          {items.map((item) => (
-            <div key={item.id} className="flex items-start justify-between gap-4 border border-line/40 px-5 py-4">
-              <div className="flex gap-4">
-                {item.image_url && (
-                  <img src={item.image_url} alt={item.title} className="h-16 w-16 object-cover" />
-                )}
-                <div>
-                  <p className="font-serif text-lg text-ink">{item.title}</p>
-                  <p className="mt-1 text-xs text-clay">{item.button_label} · {item.url}</p>
-                  {item.description && (
-                    <p className="mt-1 text-xs text-ink/60 line-clamp-2">{item.description}</p>
-                  )}
                 </div>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => startEdit(item)}
-                  className="text-xs uppercase tracking-widest2 text-clay hover:text-ink"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => remove(item.id)}
-                  className="text-xs uppercase tracking-widest2 text-rose-300 hover:text-rose-200"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {items.length === 0 && !editing && (
-        <p className="mt-8 text-center text-sm text-ink/60">
-          No registry items yet. Add your first registry link.
-        </p>
-      )}
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    className="text-[11px] uppercase tracking-widest2 text-clay hover:text-ink"
+                    onClick={() => {
+                      setEditingId(event.id)
+                      setDraft({
+                        title: event.title,
+                        description: event.description ?? '',
+                        event_date: event.event_date ?? '',
+                        event_time: event.event_time?.slice(0, 5) ?? '',
+                        timezone: event.timezone ?? 'UTC',
+                        venue_name: event.venue_name ?? '',
+                        venue_address: event.venue_address ?? '',
+                        map_url: event.map_url ?? '',
+                        dress_code: event.dress_code ?? ''
+                      })
+                    }}
+                  >
+                    Edit
+                  </button>
+                  <button className="text-[11px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => remove(event.id)}>
+                    Delete
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   )
 }
 
-/* --------------------------------- pages ----------------------------------- */
+/* ================================================================== */
+/* Registry                                                           */
+/* ================================================================== */
 
-const PAGE_TYPES = ['details', 'venue', 'faq'] as const
-const DEFAULT_LABELS: Record<string, string> = {
-  details: 'Details',
-  venue: 'Venue',
-  faq: 'FAQ'
-}
-const DEFAULT_TITLES: Record<string, string> = {
-  details: 'The Details',
-  venue: 'Venue',
-  faq: 'Frequently Asked Questions'
-}
+const EMPTY_REGISTRY = { title: '', description: '', url: '', button_label: 'View', image_url: '' }
 
-function PagesTab({ passcode, slug }: { passcode: string; slug: string }) {
-  const [settings, setSettings] = useState<PageSettings[] | null>(null)
-  const [drafts, setDrafts] = useState<Record<string, { button_label: string; page_title: string; page_subtitle: string; is_enabled: boolean; sort_order: string }>>({})
-  const [status, setStatus] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+function RegistryTab({ slug }: { slug: string }) {
+  const [items, setItems] = useState<AdminRegistryItem[] | null>(null)
+  const [draft, setDraft] = useState<Record<string, string>>({ ...EMPTY_REGISTRY })
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  const reload = useCallback(async () => {
-    setStatus(null)
-    const { data, error } = await supabase.rpc('admin_list_page_settings', { p_passcode: passcode, p_slug: slug })
-    if (error) {
-      setStatus(error.message)
-      return
-    }
-    const rows = (data ?? []) as PageSettings[]
-    setSettings(rows)
-    const d: Record<string, { button_label: string; page_title: string; page_subtitle: string; is_enabled: boolean; sort_order: string }> = {}
-    for (const r of rows) {
-      d[r.page_type] = {
-        button_label: r.button_label ?? '',
-        page_title: r.page_title ?? '',
-        page_subtitle: r.page_subtitle ?? '',
-        is_enabled: r.is_enabled,
-        sort_order: String(r.sort_order)
-      }
-    }
-    setDrafts(d)
-  }, [passcode, slug])
+  const load = useCallback(() => {
+    api.rpc<AdminRegistryItem[]>('admin_list_registry_items', { p_slug: slug }).then(({ data }) => setItems(data ?? []))
+  }, [slug])
 
-  useEffect(() => {
-    reload()
-  }, [reload])
+  useEffect(load, [load])
 
-  async function save(pageType: string) {
-    const d = drafts[pageType]
-    if (!d) return
-    setBusy(true)
-    setStatus(null)
-    const { error } = await supabase.rpc('admin_save_page_settings', {
-      p_passcode: passcode,
-      p_slug: slug,
-      p_page_type: pageType,
-      p_button_label: d.button_label.trim() || null,
-      p_page_title: d.page_title.trim() || null,
-      p_page_subtitle: d.page_subtitle.trim() || null,
-      p_is_enabled: d.is_enabled,
-      p_sort_order: parseInt(d.sort_order) || 0
-    })
-    setBusy(false)
-    if (error) {
-      setStatus(error.message)
-      return
-    }
-    setStatus(`${pageType} settings saved.`)
-    reload()
-  }
-
-  if (!settings) return <p className="text-sm text-ink/60">Loading…</p>
-
-  const allTypes = PAGE_TYPES.map(pt => ({
-    page_type: pt,
-    draft: drafts[pt] ?? { button_label: '', page_title: '', page_subtitle: '', is_enabled: true, sort_order: '0' }
-  }))
-
-  return (
-    <div>
-      <p className="text-sm text-ink/60">Customize the nav button labels, page titles, and visibility for each sub-page.</p>
-      <div className="mt-6 space-y-8">
-        {allTypes.map(({ page_type, draft }) => (
-          <div key={page_type} className="border border-line/70 bg-paperDeep/30 p-6">
-            <div className="flex items-center justify-between">
-              <h3 className="font-serif text-xl text-ink capitalize">{page_type}</h3>
-              <label className="flex cursor-pointer items-center gap-2">
-                <span className="text-xs uppercase tracking-widest2 text-clay">Enabled</span>
-                <input
-                  type="checkbox"
-                  checked={draft.is_enabled}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [page_type]: { ...draft, is_enabled: e.target.checked } }))}
-                  className="h-4 w-4 accent-[#c9a877]"
-                />
-              </label>
-            </div>
-            <div className="mt-4 grid gap-4">
-              <div>
-                <label className="mb-2 block text-xs uppercase tracking-widest2 text-clay">Button label</label>
-                <input
-                  type="text"
-                  value={draft.button_label}
-                  placeholder={DEFAULT_LABELS[page_type]}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [page_type]: { ...draft, button_label: e.target.value } }))}
-                  className={inputCls()}
-                />
-                <p className="mt-1 text-[11px] text-ink/50">Leave blank for default: {DEFAULT_LABELS[page_type]}</p>
-              </div>
-              <div>
-                <label className="mb-2 block text-xs uppercase tracking-widest2 text-clay">Page title</label>
-                <input
-                  type="text"
-                  value={draft.page_title}
-                  placeholder={DEFAULT_TITLES[page_type]}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [page_type]: { ...draft, page_title: e.target.value } }))}
-                  className={inputCls()}
-                />
-              </div>
-              <div>
-                <label className="mb-2 block text-xs uppercase tracking-widest2 text-clay">Page subtitle</label>
-                <textarea
-                  rows={2}
-                  value={draft.page_subtitle}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [page_type]: { ...draft, page_subtitle: e.target.value } }))}
-                  className={inputCls()}
-                />
-              </div>
-              <div>
-                <label className="mb-2 block text-xs uppercase tracking-widest2 text-clay">Sort order</label>
-                <input
-                  type="number"
-                  value={draft.sort_order}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [page_type]: { ...draft, sort_order: e.target.value } }))}
-                  className={inputCls()}
-                />
-                <p className="mt-1 text-[11px] text-ink/50">Lower appears first in the nav</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => save(page_type)}
-              disabled={busy}
-              className="mt-4 min-h-11 border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? 'Saving…' : `Save ${page_type} settings`}
-            </button>
-          </div>
-        ))}
-      </div>
-      {status && <p className="mt-4 text-sm text-emerald-300">{status}</p>}
-    </div>
-  )
-}
-
-/* ------------------------------ page items --------------------------------- */
-
-const PAGE_ITEM_FIELDS: FieldDef[] = [
-  { key: 'label', label: 'Label', type: 'text', hint: 'e.g. Smoking, Drinking, Ceremony' },
-  { key: 'value', label: 'Value', type: 'text', hint: 'e.g. No smoking, No drinking, 6:00 PM' },
-  { key: 'sort_order', label: 'Sort order', type: 'number', hint: 'Lower appears first' }
-]
-
-function PageItemsTab({ passcode, slug, pageType, title: _title, description }: { passcode: string; slug: string; pageType: string; title: string; description: string }) {
-  const [items, setItems] = useState<AdminPageItem[] | null>(null)
-  const [editing, setEditing] = useState<AdminPageItem | null>(null)
-  const [draft, setDraft] = useState<Record<string, string>>({})
-  const [status, setStatus] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const reload = useCallback(async () => {
-    const { data, error } = await supabase.rpc('admin_list_page_items', { p_passcode: passcode, p_slug: slug, p_page_type: pageType })
-    if (error) {
-      setStatus(error.message)
-      return
-    }
-    setItems((data ?? []) as AdminPageItem[])
-  }, [passcode, slug, pageType])
-
-  useEffect(() => {
-    reload()
-  }, [reload])
-
-  function startEdit(item: AdminPageItem | null) {
-    setEditing(item ?? ({} as AdminPageItem))
-    setStatus(null)
-    const d: Record<string, string> = {}
-    for (const f of PAGE_ITEM_FIELDS) {
-      const v = item ? (item as unknown as Record<string, unknown>)[f.key] : null
-      d[f.key] = v === null || v === undefined ? '' : String(v)
-    }
-    setDraft(d)
-  }
+  if (!items) return <Spinner />
 
   async function save() {
-    setBusy(true)
-    setStatus(null)
-    const payload: Record<string, unknown> = {}
-    for (const f of PAGE_ITEM_FIELDS) {
-      const str = String(draft[f.key] ?? '').trim()
-      payload[f.key] = str === '' ? null : str
-    }
-    if (!payload.label) {
-      setStatus('Label is required.')
-      setBusy(false)
+    if (!draft.title.trim() || !draft.url.trim()) {
+      setStatus({ kind: 'error', text: 'A title and a link are required.' })
       return
     }
-    const { error } = await supabase.rpc('admin_save_page_item', {
-      p_passcode: passcode,
+    const { error } = await api.rpc('admin_save_registry_item', {
       p_slug: slug,
-      p_item_id: editing?.id ?? null,
-      p_page_type: pageType,
-      p_label: payload.label as string,
-      p_value: payload.value as string,
-      p_sort_order: parseInt(String(payload.sort_order)) || 0
+      p_item_id: editingId,
+      p_payload: draft
     })
-    setBusy(false)
     if (error) {
-      setStatus(error.message)
+      setStatus({ kind: 'error', text: error.message })
       return
     }
-    setEditing(null)
-    setStatus(editing ? 'Item updated.' : 'Item added.')
-    reload()
+    setDraft({ ...EMPTY_REGISTRY })
+    setEditingId(null)
+    setStatus({ kind: 'ok', text: 'Saved.' })
+    load()
   }
 
   async function remove(id: string) {
-    if (!confirm('Delete this item? This cannot be undone.')) return
-    await supabase.rpc('admin_delete_page_item', { p_passcode: passcode, p_item_id: id })
-    reload()
-  }
-
-  if (!items) {
-    return status
-      ? <p role="alert" className="text-sm text-rose-300">{status}</p>
-      : <p className="text-sm text-ink/60">Loading…</p>
+    const { error } = await api.rpc('admin_delete_registry_item', { p_item_id: id })
+    setStatus(error ? { kind: 'error', text: error.message } : { kind: 'ok', text: 'Removed.' })
+    load()
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-ink/60">{description}</p>
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => startEdit(null)}
-            className="min-h-10 border border-ink bg-ink px-5 py-2 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90"
-          >
-            Add item
-          </button>
-        )}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">Gift registry</h2>
+          <p className="mt-1 text-xs text-ink/60">Links to stores or funds guests can contribute to.</p>
+        </div>
+        <Status message={status} />
       </div>
 
-      {editing && (
-        <div className="mt-6 border border-line/70 bg-paperDeep/30 p-6">
-          <h3 className="font-serif text-xl text-ink">{editing?.id ? 'Edit item' : 'New item'}</h3>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {PAGE_ITEM_FIELDS.map((f) => (
-              <div key={f.key}>
-                <label htmlFor={`pi-${f.key}`} className="mb-2 block text-xs uppercase tracking-widest2 text-clay">
-                  {f.label}
-                </label>
-                <input
-                  id={`pi-${f.key}`}
-                  type={f.type}
-                  value={String(draft[f.key] ?? '')}
-                  onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                  className={inputCls()}
-                />
-                {f.hint && <p className="mt-1 text-[11px] text-ink/50">{f.hint}</p>}
-              </div>
-            ))}
+      <section className={card}>
+        <CardHeader title={editingId ? 'Edit item' : 'Add an item'} />
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Title">
+            <input className={inputCls} value={draft.title} onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))} />
+          </Field>
+          <Field label="Link">
+            <input className={inputCls} value={draft.url} onChange={(e) => setDraft((prev) => ({ ...prev, url: e.target.value }))} />
+          </Field>
+          <Field label="Button label">
+            <input className={inputCls} value={draft.button_label} onChange={(e) => setDraft((prev) => ({ ...prev, button_label: e.target.value }))} />
+          </Field>
+          <Field label="Image URL">
+            <input className={inputCls} value={draft.image_url} onChange={(e) => setDraft((prev) => ({ ...prev, image_url: e.target.value }))} />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Description">
+              <textarea
+                className={`${inputCls} min-h-20`}
+                value={draft.description}
+                onChange={(e) => setDraft((prev) => ({ ...prev, description: e.target.value }))}
+              />
+            </Field>
           </div>
-          <div className="mt-5 flex gap-3">
-            <button
-              type="button"
-              onClick={save}
-              disabled={busy}
-              className="min-h-11 border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? 'Saving…' : 'Save item'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditing(null)}
-              className="min-h-11 border border-ink/20 px-6 py-3 text-xs uppercase tracking-widest2 text-ink transition-colors hover:bg-ink/10"
-            >
+        </div>
+        <div className="mt-4 flex gap-2">
+          <button className={btnPrimary} onClick={save}>
+            {editingId ? 'Update item' : 'Add item'}
+          </button>
+          {editingId && (
+            <button className={btnGhost} onClick={() => { setEditingId(null); setDraft({ ...EMPTY_REGISTRY }) }}>
               Cancel
             </button>
-          </div>
-          {status && <p className="mt-3 text-sm text-rose-300">{status}</p>}
+          )}
         </div>
-      )}
+      </section>
 
-      {status && !editing && <p className="mt-4 text-sm text-emerald-300">{status}</p>}
-
-      {items.length > 0 && !editing && (
-        <div className="mt-6 space-y-3">
-          {items.map((item) => (
-            <div key={item.id} className="flex items-start justify-between gap-4 border border-line/40 px-5 py-4">
-              <div>
-                <p className="font-serif text-lg text-ink">{item.label}</p>
-                <p className="mt-1 text-sm text-clay">{item.value}</p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => startEdit(item)}
-                  className="text-xs uppercase tracking-widest2 text-clay hover:text-ink"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => remove(item.id)}
-                  className="text-xs uppercase tracking-widest2 text-rose-300 hover:text-rose-200"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {items.length === 0 && !editing && (
-        <p className="mt-8 text-center text-sm text-ink/60">
-          No items yet. Add your first one.
-        </p>
-      )}
+      <section className={card}>
+        {items.length === 0 ? (
+          <p className="text-xs text-ink/50">No registry items yet.</p>
+        ) : (
+          <ul className="divide-y divide-ink/10">
+            {items.map((item) => (
+              <li key={item.id} className="flex items-start justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm text-ink">{item.title}</p>
+                  <p className="mt-0.5 truncate text-xs text-ink/50">{item.url}</p>
+                </div>
+                <div className="flex shrink-0 gap-2">
+                  <button
+                    className="text-[11px] uppercase tracking-widest2 text-clay hover:text-ink"
+                    onClick={() => {
+                      setEditingId(item.id)
+                      setDraft({
+                        title: item.title,
+                        description: item.description ?? '',
+                        url: item.url,
+                        button_label: item.button_label,
+                        image_url: item.image_url ?? ''
+                      })
+                    }}
+                  >
+                    Edit
+                  </button>
+                  <button className="text-[11px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => remove(item.id)}>
+                    Delete
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   )
 }
 
-/* ---------------------------------- faq ------------------------------------ */
+/* ================================================================== */
+/* Access & security                                                  */
+/* ================================================================== */
 
-const FAQ_FIELDS: FieldDef[] = [
-  { key: 'question', label: 'Question', type: 'text' },
-  { key: 'answer', label: 'Answer', type: 'textarea' },
-  { key: 'sort_order', label: 'Sort order', type: 'number', hint: 'Lower appears first' }
-]
-
-function FaqTab({ passcode, slug }: { passcode: string; slug: string }) {
-  const [items, setItems] = useState<AdminFaqItem[] | null>(null)
-  const [editing, setEditing] = useState<AdminFaqItem | null>(null)
-  const [draft, setDraft] = useState<Record<string, string>>({})
-  const [status, setStatus] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const reload = useCallback(async () => {
-    const { data, error } = await supabase.rpc('admin_list_faq_items', { p_passcode: passcode, p_slug: slug })
-    if (error) {
-      setStatus(error.message)
-      return
-    }
-    setItems((data ?? []) as AdminFaqItem[])
-  }, [passcode, slug])
+function AccessTab({ user, onUserUpdate }: { user: SessionUser; onUserUpdate: (user: SessionUser) => void }) {
+  const [passwords, setPasswords] = useState({ current: '', next: '', confirm: '' })
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+  const [users, setUsers] = useState<{ id: string; username: string; display_name: string | null; is_owner: number; last_login_at: string | null }[]>([])
+  const [newUser, setNewUser] = useState({ username: '', password: '', display_name: '' })
 
   useEffect(() => {
-    reload()
-  }, [reload])
+    if (!user.is_owner) return
+    auth.listUsers().then(({ data }) => setUsers(data ?? []))
+  }, [user.is_owner])
 
-  function startEdit(item: AdminFaqItem | null) {
-    setEditing(item ?? ({} as AdminFaqItem))
-    setStatus(null)
-    const d: Record<string, string> = {}
-    for (const f of FAQ_FIELDS) {
-      const v = item ? (item as unknown as Record<string, unknown>)[f.key] : null
-      d[f.key] = v === null || v === undefined ? '' : String(v)
-    }
-    setDraft(d)
-  }
-
-  async function save() {
-    setBusy(true)
-    setStatus(null)
-    const payload: Record<string, unknown> = {}
-    for (const f of FAQ_FIELDS) {
-      const str = String(draft[f.key] ?? '').trim()
-      payload[f.key] = str === '' ? null : str
-    }
-    if (!payload.question) {
-      setStatus('Question is required.')
-      setBusy(false)
+  async function changePassword(event: React.FormEvent) {
+    event.preventDefault()
+    if (passwords.next.length < 10) {
+      setStatus({ kind: 'error', text: 'Use at least 10 characters.' })
       return
     }
-    const { error } = await supabase.rpc('admin_save_faq_item', {
-      p_passcode: passcode,
-      p_slug: slug,
-      p_item_id: editing?.id ?? null,
-      p_question: payload.question as string,
-      p_answer: payload.answer as string,
-      p_sort_order: parseInt(String(payload.sort_order)) || 0
-    })
-    setBusy(false)
+    if (passwords.next !== passwords.confirm) {
+      setStatus({ kind: 'error', text: 'The new passwords do not match.' })
+      return
+    }
+    const { error } = await auth.changePassword(passwords.current, passwords.next)
     if (error) {
-      setStatus(error.message)
+      setStatus({ kind: 'error', text: error.message.includes('INVALID_CURRENT_PASSWORD') ? 'Current password is wrong.' : error.message })
       return
     }
-    setEditing(null)
-    setStatus(editing ? 'FAQ item updated.' : 'FAQ item added.')
-    reload()
+    setPasswords({ current: '', next: '', confirm: '' })
+    setStatus({ kind: 'ok', text: 'Password updated. Other devices were signed out.' })
   }
 
-  async function remove(id: string) {
-    if (!confirm('Delete this FAQ item? This cannot be undone.')) return
-    await supabase.rpc('admin_delete_faq_item', { p_passcode: passcode, p_item_id: id })
-    reload()
+  async function addUser(event: React.FormEvent) {
+    event.preventDefault()
+    const { error } = await auth.createUser(newUser.username.trim(), newUser.password, newUser.display_name || undefined)
+    if (error) {
+      setStatus({ kind: 'error', text: error.message })
+      return
+    }
+    setNewUser({ username: '', password: '', display_name: '' })
+    setStatus({ kind: 'ok', text: 'Account created.' })
+    const { data } = await auth.listUsers()
+    setUsers(data ?? [])
+    onUserUpdate(user)
   }
 
-  if (!items) {
-    return status
-      ? <p role="alert" className="text-sm text-rose-300">{status}</p>
-      : <p className="text-sm text-ink/60">Loading…</p>
+  async function removeUser(id: string) {
+    const { error } = await auth.deleteUser(id)
+    if (error) {
+      setStatus({ kind: 'error', text: error.message })
+      return
+    }
+    const { data } = await auth.listUsers()
+    setUsers(data ?? [])
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-ink/60">Manage the FAQ items shown on the FAQ page.</p>
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => startEdit(null)}
-            className="min-h-10 border border-ink bg-ink px-5 py-2 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90"
-          >
-            Add FAQ
-          </button>
-        )}
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-serif text-3xl text-ink">Access &amp; security</h2>
+          <p className="mt-1 text-xs text-ink/60">Your sign-in details and who can edit the invitation.</p>
+        </div>
+        <Status message={status} />
       </div>
 
-      {editing && (
-        <div className="mt-6 border border-line/70 bg-paperDeep/30 p-6">
-          <h3 className="font-serif text-xl text-ink">{editing?.id ? 'Edit FAQ item' : 'New FAQ item'}</h3>
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            {FAQ_FIELDS.map((f) => (
-              <div key={f.key} className={f.type === 'textarea' ? 'sm:col-span-2' : ''}>
-                <label htmlFor={`faq-${f.key}`} className="mb-2 block text-xs uppercase tracking-widest2 text-clay">
-                  {f.label}
-                </label>
-                {f.type === 'textarea' ? (
-                  <textarea
-                    id={`faq-${f.key}`}
-                    rows={3}
-                    value={String(draft[f.key] ?? '')}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                    className={inputCls()}
-                  />
-                ) : (
-                  <input
-                    id={`faq-${f.key}`}
-                    type={f.type}
-                    value={String(draft[f.key] ?? '')}
-                    onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
-                    className={inputCls()}
-                  />
-                )}
-                {f.hint && <p className="mt-1 text-[11px] text-ink/50">{f.hint}</p>}
-              </div>
-            ))}
-          </div>
-          <div className="mt-5 flex gap-3">
-            <button
-              type="button"
-              onClick={save}
-              disabled={busy}
-              className="min-h-11 border border-ink bg-ink px-8 py-3 text-xs uppercase tracking-widest2 text-paper transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              {busy ? 'Saving…' : 'Save FAQ'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditing(null)}
-              className="min-h-11 border border-ink/20 px-6 py-3 text-xs uppercase tracking-widest2 text-ink transition-colors hover:bg-ink/10"
-            >
-              Cancel
+      <section className={card}>
+        <CardHeader title="Change your password" description="You stay signed in here; other devices are signed out." />
+        <form className="grid gap-3 sm:grid-cols-3" onSubmit={changePassword}>
+          <Field label="Current password">
+            <input className={inputCls} type="password" value={passwords.current} onChange={(e) => setPasswords((prev) => ({ ...prev, current: e.target.value }))} />
+          </Field>
+          <Field label="New password">
+            <input className={inputCls} type="password" value={passwords.next} onChange={(e) => setPasswords((prev) => ({ ...prev, next: e.target.value }))} />
+          </Field>
+          <Field label="Confirm new password">
+            <input className={inputCls} type="password" value={passwords.confirm} onChange={(e) => setPasswords((prev) => ({ ...prev, confirm: e.target.value }))} />
+          </Field>
+          <div className="sm:col-span-3">
+            <button className={btnPrimary} type="submit">
+              Update password
             </button>
           </div>
-          {status && <p className="mt-3 text-sm text-rose-300">{status}</p>}
-        </div>
-      )}
+        </form>
+      </section>
 
-      {status && !editing && <p className="mt-4 text-sm text-emerald-300">{status}</p>}
+      {user.is_owner && (
+        <>
+          <section className={card}>
+            <CardHeader title="Editors" description="Everyone who can sign in and edit this invitation." />
+            <ul className="divide-y divide-ink/10">
+              {users.map((row) => (
+                <li key={row.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                  <span className="text-ink">
+                    {row.username}
+                    {row.is_owner ? <span className="ml-2 text-[10px] uppercase tracking-widest2 text-clay">Owner</span> : null}
+                  </span>
+                  <span className="flex items-center gap-3">
+                    <span className="text-[10px] uppercase tracking-widest2 text-clay">
+                      {row.last_login_at ? `Last in ${new Date(row.last_login_at).toLocaleDateString()}` : 'Never signed in'}
+                    </span>
+                    {!row.is_owner && (
+                      <button className="text-[10px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => removeUser(row.id)}>
+                        Remove
+                      </button>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
 
-      {items.length > 0 && !editing && (
-        <div className="mt-6 space-y-3">
-          {items.map((item) => (
-            <div key={item.id} className="flex items-start justify-between gap-4 border border-line/40 px-5 py-4">
-              <div>
-                <p className="font-serif text-lg text-ink">{item.question}</p>
-                <p className="mt-1 text-xs text-ink/60 line-clamp-2">{item.answer}</p>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => startEdit(item)}
-                  className="text-xs uppercase tracking-widest2 text-clay hover:text-ink"
-                >
-                  Edit
+          <section className={card}>
+            <CardHeader title="Add an editor" description="Useful for a wedding planner or family member." />
+            <form className="grid gap-3 sm:grid-cols-3" onSubmit={addUser}>
+              <Field label="Username">
+                <input className={inputCls} value={newUser.username} onChange={(e) => setNewUser((prev) => ({ ...prev, username: e.target.value }))} />
+              </Field>
+              <Field label="Password" hint="At least 10 characters.">
+                <input className={inputCls} type="password" value={newUser.password} onChange={(e) => setNewUser((prev) => ({ ...prev, password: e.target.value }))} />
+              </Field>
+              <Field label="Display name (optional)">
+                <input className={inputCls} value={newUser.display_name} onChange={(e) => setNewUser((prev) => ({ ...prev, display_name: e.target.value }))} />
+              </Field>
+              <div className="sm:col-span-3">
+                <button className={btnPrimary} type="submit">
+                  Create account
                 </button>
-                <button
-                  type="button"
-                  onClick={() => remove(item.id)}
-                  className="text-xs uppercase tracking-widest2 text-rose-300 hover:text-rose-200"
-                >
-                  Delete
-                </button>
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {items.length === 0 && !editing && (
-        <p className="mt-8 text-center text-sm text-ink/60">
-          No FAQ items yet. Add your first question.
-        </p>
+            </form>
+          </section>
+        </>
       )}
     </div>
   )

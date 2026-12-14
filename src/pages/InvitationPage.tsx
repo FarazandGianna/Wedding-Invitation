@@ -9,7 +9,6 @@ import Modal from '../components/Modal'
 import Nav from '../components/Nav'
 import Registry from '../components/Registry'
 import RSVPForm from '../components/RSVPForm'
-import { isSupabaseConfigured } from '../lib/supabaseClient'
 import { isSectionEnabled, useInvitation } from '../hooks/useInvitation'
 import { applyInvitationMeta } from '../utils/meta'
 import NotFoundPage from './NotFound'
@@ -34,18 +33,6 @@ export default function InvitationPage() {
   const finishIntro = () => {
     window.sessionStorage.setItem(SEEN_KEY, '1')
     setIntroDone(true)
-  }
-
-  // Distinct, actionable state for a deployment missing its env vars — much
-  // better than a scary network error pointing guests at their connection.
-  if (!isSupabaseConfigured) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-paper px-6 text-center">
-        <p className="text-xs uppercase tracking-widest2 text-clay">One moment</p>
-        <h1 className="mt-4 font-serif text-2xl text-ink">This invitation isn't set up yet</h1>
-        <p className="mt-3 max-w-sm text-ink/70">Please check back soon.</p>
-      </div>
-    )
   }
 
   if (state.status === 'not-found') return <NotFoundPage />

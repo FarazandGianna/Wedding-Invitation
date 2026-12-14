@@ -9,3 +9,5 @@ npm-debug.log*
 *.tsbuildinfo
 Wedding-Invitation/
 .freebuff/
+.wrangler/
+.dev.vars

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { db } from '../lib/api'
 import type { FaqItem, GalleryItem, Invitation, InvitationSection, PageItem, PageSettings, RegistryItem, WeddingEvent } from '../types/invitation'
 
 // Only the public-facing columns are selected — nothing admin-only lives on
@@ -43,7 +43,7 @@ export function useInvitation(slug: string | undefined) {
     setState({ status: 'loading' })
 
     async function load() {
-      const { data: invitation, error: invError } = await supabase
+      const { data: invitation, error: invError } = await db
         .from('invitations')
         .select(INVITATION_COLUMNS)
         .eq('slug', slug)
@@ -62,37 +62,37 @@ export function useInvitation(slug: string | undefined) {
       }
 
       const [{ data: sectionRows }, { data: galleryRows }, { data: eventRows, error: eventErr }, { data: registryRows, error: regErr }, { data: pageSettingsRows, error: psErr }, { data: pageItemsRows, error: piErr }, { data: faqRows, error: faqErr }] = await Promise.all([
-        supabase
+        db
           .from('invitation_sections')
           .select('section_key, is_enabled, sort_order')
           .eq('invitation_id', invitation.id)
           .order('sort_order', { ascending: true }),
-        supabase
+        db
           .from('gallery_items')
           .select('id, invitation_id, storage_path, image_url, alt_text, title, content_type, sort_order')
           .eq('invitation_id', invitation.id)
           .order('sort_order', { ascending: true }),
-        supabase
+        db
           .from('wedding_events')
           .select('id, invitation_id, title, description, event_date, event_time, timezone, venue_name, venue_address, map_url, dress_code, sort_order')
           .eq('invitation_id', invitation.id)
           .order('sort_order', { ascending: true }),
-        supabase
+        db
           .from('registry_items')
           .select('id, invitation_id, title, description, url, button_label, image_url, sort_order')
           .eq('invitation_id', invitation.id)
           .order('sort_order', { ascending: true }),
-        supabase
+        db
           .from('page_settings')
           .select('id, page_type, button_label, page_title, page_subtitle, is_enabled, sort_order')
           .eq('invitation_id', invitation.id)
           .order('sort_order', { ascending: true }),
-        supabase
+        db
           .from('page_items')
           .select('id, page_type, label, value, sort_order')
           .eq('invitation_id', invitation.id)
           .order('sort_order', { ascending: true }),
-        supabase
+        db
           .from('faq_items')
           .select('id, question, answer, sort_order')
           .eq('invitation_id', invitation.id)

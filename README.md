@@ -1,98 +1,105 @@
 # Wedding Invitation
 
-A database-driven digital wedding invitation. React + TypeScript + Vite + Tailwind, backed by Supabase.
+A database-driven digital wedding invitation. React + TypeScript + Vite + Tailwind, backed entirely by **Cloudflare** (Workers + D1 + R2).
+
+Guests open a shareable link, see a sealed envelope animation, and the invitation opens into a full wedding website with countdown, venue, gallery, RSVP, itinerary and registry. The couple signs in at `/#/admin` to edit every piece of content — no code changes needed.
 
 ## Stack
 
 - Vite + React 18 + TypeScript
 - Tailwind CSS
-- Supabase (Postgres + Row Level Security + Storage) via `@supabase/supabase-js`
-- React Router in hash mode (`/#/invite/:slug` — supports multiple invitations;
-  hash URLs work on every static host with no rewrite rules)
+- **Cloudflare Workers** — serves the app and the JSON API from one deployment
+- **Cloudflare D1** — the SQLite database that replaced Supabase Postgres
+- **Cloudflare R2** — gallery photos and videos, replacing Supabase Storage
+- React Router in hash mode (`/#/invite/:slug`), so deep links work on any host
+- Admin auth: username + password, PBKDF2-SHA256 hashes, HttpOnly session cookies
 
-## 1. Set up Supabase
-
-1. Open your Supabase project's SQL editor.
-2. Run `supabase/migrations/0001_init.sql`. This creates the tables, RLS
-   policies, the `submit_rsvp` RPC, the public `gallery` storage bucket, and
-   seeds one example invitation (`sample-wedding`).
-3. Edit the `invitations` row (Table Editor → `invitations`) with your real
-   details, or insert a new row for your own wedding.
-4. To enable/disable a section (gallery, countdown, etc.) without touching
-   code, edit the matching row in `invitation_sections`.
-5. To add photos, upload images to the `gallery` storage bucket, then add a
-   row to `gallery_items` with the `storage_path` (the path inside the
-   bucket) and an `invitation_id`.
-
-## 2. Configure environment variables
-
-```
-cp .env.example .env
-```
-
-Fill in your Supabase project URL and **publishable** (anon) key — never the
-service-role key, which must never appear in frontend code.
-
-## 3. Run locally
-
-```
-npm install
-npm run dev
-npm test        # optional: runtime API tests against your live Supabase project
-```
-
-Visit `http://localhost:5173/invite/sample-wedding` (or whatever slug you
-used).
-
-If you only ever have one invitation and want `/` to open it directly, set
-`VITE_DEFAULT_INVITE_SLUG=your-slug` in `.env`.
-
-## 4. Build
-
-```
-npm run build
-```
-
-Outputs to `dist/`. Deploy `dist/` to any static host (Vercel, Netlify,
-Cloudflare Pages, GitHub Pages, etc.). Remember to set the same environment
-variables in your host's dashboard — they're baked in at build time.
-
-
-## 5. Deploy (GitHub Pages with Actions)
-
-This repo ships a workflow at `.github/workflows/deploy.yml`. To use it:
-
-1. Push the repository to GitHub.
-2. In the repo: **Settings → Pages → Build and deployment → Source**, choose
-   **GitHub Actions**.
-3. Push to `main`; the site builds and deploys automatically.
-
-The Supabase URL and publishable key come from `.env.production`, which is
-committed — these two values are public by design (they ship in the app
-bundle to every visitor) and the database is protected by RLS. Never put
-real secrets (service-role keys, access tokens) in that file.
-
-## Security notes
-
-- RLS is enabled on every table. The public can only read a **published**
-  invitation's public columns, its enabled sections, and its gallery.
-- Guests can never read other guests' RSVP rows — there is no public SELECT
-  policy on `rsvps`. Submissions go through the `submit_rsvp` RPC, which
-  validates the RSVP-open/deadline rules server-side (not just client-side)
-  and upserts on `(invitation_id, phone)` so a resubmission updates rather
-  than duplicates.
-- The frontend never uses a service-role key.
-
-## Project structure
+## Project layout
 
 ```
 src/
-  lib/supabaseClient.ts      single shared Supabase client
+  lib/api.ts                 single API client (auth, queries, RPCs, uploads)
   types/invitation.ts        shared TypeScript types
-  hooks/useInvitation.ts     data-access hook (invitation + sections + gallery)
+  hooks/useInvitation.ts     loads invitation + sections + gallery + events + registry
   hooks/useCountdown.ts      timezone-aware countdown
-  utils/                     validation, formatting, SEO meta
-  components/                Hero, Countdown, Venue, Gallery, RSVPForm, etc.
-  pages/InvitationPage.tsx   orchestrates loading/error/not-found/ready states
-supabase/migrations/0001_init.sql   full schema, RLS, RPC, storage bucket, seed row
+  components/                Hero, Countdown, Venue, Gallery, RSVPForm, …
+  pages/InvitationPage.tsx   public invitation
+  pages/AdminPage.tsx        grouped admin dashboard
+worker/index.ts              Cloudflare Worker: routes, auth, RPCs, uploads
+db/schema.sql                D1 schema + starter content
+scripts/set-admin.mjs        create or reset an admin account
 ```
+
+## Local development
+
+```bash
+npm install
+npm run db:local                          # create the local D1 database
+node scripts/set-admin.mjs you apassword  # local admin account
+npm run cf:dev                            # builds, then serves on :8787
+```
+
+Open `http://localhost:8787/#/invite/faraz-and-gianna` for the invitation and
+`http://localhost:8787/#/admin` for the dashboard.
+
+`npm run dev` still runs the Vite dev server for UI work, but the API lives in
+the Worker — for anything touching data, use `npm run cf:dev`.
+
+## Deploying
+
+Everything is one Worker: static assets, `/api/*` and `/media/*`.
+
+```bash
+# once
+npx wrangler login                        # or set CLOUDFLARE_API_TOKEN
+npx wrangler d1 create wedding-db         # copy database_id into wrangler.toml
+npx wrangler r2 bucket create wedding-gallery
+npm run db:init                           # apply the schema to the remote database
+node scripts/set-admin.mjs you apassword --remote --owner
+
+# every deploy
+npm run deploy
+```
+
+The Worker is published at `wedding-invitation.<your-subdomain>.workers.dev`;
+attach a custom domain from the Cloudflare dashboard if you have one.
+
+Pushing to `main` also deploys: `.github/workflows/deploy.yml` runs the build,
+applies the idempotent D1 schema, then deploys. It needs two repository secrets —
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
+## Admin accounts
+
+The admin area is at `/#/admin`. Sign in with a username and password.
+
+- Passwords must be at least 10 characters, hashed with PBKDF2-SHA256 (120k iterations).
+- Sessions are HttpOnly, Secure cookies valid for 14 days.
+- Repeated failed logins lock that username/IP for 15 minutes.
+- The **owner** account can add more editors under Settings → Access & security.
+- `node scripts/set-admin.mjs <username> <password> [--remote] [--owner]` creates or
+  resets an account directly against the database.
+
+## What the admin edits
+
+| Section | What it controls |
+| --- | --- |
+| Dashboard | Counts and the latest RSVPs |
+| Couple & event details | Names, tagline, message, date, time, venue, map, contact, RSVP rules, fonts, publish toggle |
+| Sections on the page | Show/hide and reorder each section |
+| Page titles & buttons | Button labels and headings for the sub-pages |
+| Details / Venue page items | Custom label-value rows |
+| FAQ | Question and answer pairs |
+| Gallery | Upload photos and video, captions, ordering, delete |
+| RSVP list | Search, filter, export CSV, delete responses |
+| Events / itinerary | Multi-day celebrations |
+| Gift registry | Registry links |
+| Access & security | Password change and editor accounts |
+
+## Security notes
+
+- Guests can read only published invitations and their child rows. RSVP rows are
+  never readable without an admin session.
+- RSVP submission is validated server-side: deadline, open/closed state, name and
+  phone lengths, and the per-RSVP guest cap.
+- Uploaded media is type- and size-checked (max 50 MB) and written to R2.
+- No secrets live in the frontend bundle — there is nothing to configure at build time.

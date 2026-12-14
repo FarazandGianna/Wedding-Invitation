@@ -1,21 +1,25 @@
 {
   "name": "wedding-invite",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "node scripts/api-tests.mjs"
+    "cf:dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "db:init": "wrangler d1 execute wedding-db --remote --file=db/schema.sql",
+    "db:local": "wrangler d1 execute wedding-db --local --file=db/schema.sql",
+    "types": "wrangler types"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.26.2"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.20240909.0",
     "@eslint/js": "^9.39.5",
     "@types/node": "^26.6.2",
     "@types/react": "^18.3.5",
@@ -27,6 +31,7 @@
     "tailwindcss": "^3.4.10",
     "typescript": "^5.5.4",
     "typescript-eslint": "^8.70.1",
-    "vite": "^5.4.3"
+    "vite": "^5.4.3",
+    "wrangler": "^4.40.0"
   }
 }

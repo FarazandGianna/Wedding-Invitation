@@ -2,7 +2,6 @@ import { useEffect } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import FgMonogram from '../components/FgMonogram'
 import Nav from '../components/Nav'
-import { isSupabaseConfigured } from '../lib/supabaseClient'
 import { isSectionEnabled, useInvitation } from '../hooks/useInvitation'
 import { applyInvitationMeta } from '../utils/meta'
 import type { Invitation, GalleryItem, WeddingEvent, RegistryItem, PageSettings, PageItem, FaqItem } from '../types/invitation'
@@ -33,15 +32,6 @@ export default function SubPageLayout({ children }: SubPageLayoutProps) {
   useEffect(() => {
     if (state.status === 'ready') applyInvitationMeta(state.invitation)
   }, [state])
-
-  if (!isSupabaseConfigured) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-paper px-6 text-center">
-        <p className="text-xs uppercase tracking-widest2 text-clay">One moment</p>
-        <h1 className="mt-4 font-serif text-2xl text-ink">This invitation isn't set up yet</h1>
-      </div>
-    )
-  }
 
   if (state.status === 'not-found') return <NotFoundPage />
 

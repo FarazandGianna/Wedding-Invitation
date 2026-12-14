@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { mediaUrl } from '../lib/api'
 import type { GalleryItem, PageSettings } from '../types/invitation'
 import SubPageLayout from './SubPage'
 import GalleryLightbox, { type LightboxMedia } from '../components/GalleryLightbox'
@@ -13,10 +13,7 @@ interface GalleryMedia {
 }
 
 function resolveMediaUrl(item: GalleryItem): string {
-  return (
-    item.image_url ||
-    supabase.storage.from('gallery').getPublicUrl(item.storage_path).data.publicUrl
-  )
+  return item.image_url || mediaUrl(item.storage_path)
 }
 
 function MediaCard({

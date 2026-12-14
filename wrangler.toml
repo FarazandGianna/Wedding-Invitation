@@ -1,0 +1,32 @@
+# Cloudflare Worker — serves the built React app and the JSON API.
+# Deploy with: npm run deploy   (or push to main; the GitHub Action does it)
+
+name = "wedding-invitation"
+main = "worker/index.ts"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Static build output. The Worker handles /api/* and /media/* itself and
+# hands everything else to the assets layer.
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[observability]
+enabled = true
+
+# D1 — the database that replaced Supabase Postgres.
+[[d1_databases]]
+binding = "DB"
+database_name = "wedding-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# R2 — gallery photos and videos (replaces Supabase Storage).
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "wedding-gallery"
+
+[dev]
+port = 8787
