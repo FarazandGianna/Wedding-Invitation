@@ -1,7 +1,7 @@
 # Cloudflare Worker — serves the built React app and the JSON API.
 # Deploy with: npm run deploy   (or push to main; the GitHub Action does it)
 
-name = "wedding-invitation"
+name = "invite"
 main = "worker/index.ts"
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]

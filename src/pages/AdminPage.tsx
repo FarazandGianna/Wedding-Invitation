@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, auth, mediaUrl, uploadMedia, type SessionUser } from '../lib/api'
+import BrandQr, { downloadQr } from '../components/BrandQr'
 import type {
   AdminFaqItem,
   AdminPageItem,
@@ -26,6 +27,7 @@ type TabKey =
   | 'faq'
   | 'gallery'
   | 'guests'
+  | 'share'
   | 'events'
   | 'registry'
   | 'access'
@@ -44,7 +46,13 @@ const NAV: { group: string; items: { key: TabKey; label: string }[] }[] = [
     ]
   },
   { group: 'Photos', items: [{ key: 'gallery', label: 'Gallery' }] },
-  { group: 'Guests', items: [{ key: 'guests', label: 'RSVP list' }] },
+  {
+    group: 'Guests',
+    items: [
+      { key: 'guests', label: 'RSVP list' },
+      { key: 'share', label: 'Share & QR code' }
+    ]
+  },
   {
     group: 'Extras',
     items: [
@@ -365,6 +373,7 @@ function Dashboard({
           {tab === 'faq' && <FaqTab slug={slug} />}
           {tab === 'gallery' && <GalleryTab slug={slug} />}
           {tab === 'guests' && <GuestsTab slug={slug} />}
+          {tab === 'share' && <ShareTab slug={slug} />}
           {tab === 'events' && <EventsTab slug={slug} />}
           {tab === 'registry' && <RegistryTab slug={slug} />}
           {tab === 'access' && <AccessTab user={user} onUserUpdate={onUserUpdate} />}
@@ -1319,6 +1328,108 @@ function GalleryTab({ slug }: { slug: string }) {
 /* ================================================================== */
 /* Guests / RSVPs                                                     */
 /* ================================================================== */
+
+function ShareTab({ slug }: { slug: string }) {
+  const [names, setNames] = useState('Gianna & Faraz')
+  const [png, setPng] = useState<string | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
+
+  const link = `${window.location.origin}/#/invite/${slug}`
+
+  useEffect(() => {
+    let cancelled = false
+    api.db
+      .from<{ bride_name: string | null; groom_name: string | null }>('invitations')
+      .select('bride_name, groom_name')
+      .eq('slug', slug)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (cancelled || !data) return
+        const both = [data.bride_name, data.groom_name].filter(Boolean)
+        if (both.length === 2) setNames(`${both[0]} & ${both[1]}`)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [slug])
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(link)
+      setStatus({ kind: 'ok', text: 'Link copied.' })
+    } catch {
+      setStatus({ kind: 'error', text: 'Copy failed — select the link and copy it manually.' })
+    }
+  }
+
+  function printCard() {
+    if (!png) return
+    const win = window.open('', '_blank', 'width=720,height=720')
+    if (!win) return
+    win.document.write(
+      `<html><head><title>Invitation QR</title><style>body{margin:0;padding:24px;background:#f0e2d0}img{width:100%;max-width:640px;display:block;margin:0 auto}</style></head><body><img src="${png}" onload="window.print()"></body></html>`
+    )
+    win.document.close()
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className={card}>
+        <CardHeader
+          title="Invitation link"
+          description="This is the address guests open. It is safe to share anywhere."
+        />
+        <div className="flex flex-wrap items-center gap-3">
+          <code className="min-w-0 flex-1 overflow-x-auto border border-line/30 bg-ink/5 px-3 py-3 text-xs text-ink/80">
+            {link}
+          </code>
+          <div className="flex gap-2">
+            <button type="button" className={btnGhost} onClick={copyLink}>
+              Copy
+            </button>
+            <a className={btnGhost} href={link} target="_blank" rel="noreferrer">
+              Open
+            </a>
+          </div>
+        </div>
+        <div className="mt-3">
+          <Status message={status} />
+        </div>
+      </div>
+
+      <div className={card}>
+        <CardHeader
+          title="QR code"
+          description="Print it on the invitation cards or share it on WhatsApp — guests scan it to open the site."
+          action={
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className={btnGhost}
+                onClick={() => png && downloadQr(png, `invitation-qr-${slug}.png`)}
+                disabled={!png}
+              >
+                Download
+              </button>
+              <button type="button" className={btnGhost} onClick={printCard} disabled={!png}>
+                Print
+              </button>
+            </div>
+          }
+        />
+        <div className="grid gap-6 md:grid-cols-[320px,1fr] md:items-start">
+          <BrandQr url={link} names={names} onReady={setPng} />
+          <ul className="space-y-3 text-sm text-ink/70">
+            <li>Wine modules on a cream card, with the gold double rule and the FG monogram in the centre.</li>
+            <li>Error correction is set high, so the monogram never blocks a scan.</li>
+            <li>Download gives a 1080px PNG — sharp enough for print at business-card size or larger.</li>
+            <li>Test one scan from your phone before sending it out.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function GuestsTab({ slug }: { slug: string }) {
   const [rows, setRows] = useState<AdminRsvpRow[] | null>(null)

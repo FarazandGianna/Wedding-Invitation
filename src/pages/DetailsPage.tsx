@@ -2,6 +2,7 @@ import { isSectionEnabled } from '../hooks/useInvitation'
 import Itinerary from '../components/Itinerary'
 import { formatEventDate } from '../utils/format'
 import SubPageLayout from './SubPage'
+import { downloadWeddingIcs } from '../utils/calendar'
 
 export default function DetailsPage() {
   return (
@@ -28,6 +29,13 @@ export default function DetailsPage() {
                 <p className="mt-2 text-ink/80">
                   {formatEventDate(invitation.wedding_date, invitation.wedding_time, invitation.timezone)}
                 </p>
+                <button
+                  type="button"
+                  onClick={() => downloadWeddingIcs(invitation, window.location.href)}
+                  className="mt-3 inline-flex min-h-10 items-center justify-center border border-gold/50 px-5 py-2 text-[11px] uppercase tracking-widest2 text-clay transition-colors hover:border-gold hover:text-gold"
+                >
+                  Add to calendar
+                </button>
               </div>
 
               {invitation.venue_name && (

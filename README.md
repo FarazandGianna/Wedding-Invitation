@@ -62,7 +62,7 @@ node scripts/set-admin.mjs you apassword --remote --owner
 npm run deploy
 ```
 
-The Worker is published at `wedding-invitation.<your-subdomain>.workers.dev`;
+The Worker is published at `invite.<your-subdomain>.workers.dev`;
 attach a custom domain from the Cloudflare dashboard if you have one.
 
 Pushing to `main` also deploys: `.github/workflows/deploy.yml` runs the build,
@@ -92,9 +92,16 @@ The admin area is at `/#/admin`. Sign in with a username and password.
 | FAQ | Question and answer pairs |
 | Gallery | Upload photos and video, captions, ordering, delete |
 | RSVP list | Search, filter, export CSV, delete responses |
+| Share & QR code | Invitation link with copy, plus a print-ready QR card in the invitation's palette and monogram |
 | Events / itinerary | Multi-day celebrations |
 | Gift registry | Registry links |
 | Access & security | Password change and editor accounts |
+
+## Guest features
+
+Guests can add the wedding to Apple Calendar, Google Calendar or Outlook from the
+Details page — the download is a standard `.ics` file with the time converted
+from the invitation's own timezone.
 
 ## Security notes
 
