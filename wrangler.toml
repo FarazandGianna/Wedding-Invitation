@@ -7,7 +7,8 @@ compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
 
 # Static build output. The Worker handles /api/* and /media/* itself and
-# hands everything else to the assets layer.
+# hands everything else to the assets layer. On plans or deployments where the
+# assets binding is unavailable, the Worker falls back to the ASSETS_KV mirror.
 [assets]
 directory = "./dist"
 binding = "ASSETS"
@@ -21,12 +22,17 @@ enabled = true
 [[d1_databases]]
 binding = "DB"
 database_name = "wedding-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "5d00bc2d-b897-429c-ab75-feec1f2d49e2"
 
-# R2 — gallery photos and videos (replaces Supabase Storage).
-[[r2_buckets]]
-binding = "MEDIA"
-bucket_name = "wedding-gallery"
+# Workers KV — free storage for gallery photos and videos (replaces Supabase Storage).
+[[kv_namespaces]]
+binding = "MEDIA_KV"
+id = "28a7034e356f45199578baff58d8c619"
+
+# Workers KV — mirror of the built site, used when the assets binding is absent.
+[[kv_namespaces]]
+binding = "ASSETS_KV"
+id = "a543927e9ece4a6e8f37bf2d6e7edabb"
 
 [dev]
 port = 8787

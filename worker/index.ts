@@ -3,8 +3,8 @@
  *
  * Replaces the old Supabase backend (Postgres + RLS + Storage + RPCs) with:
  *   - D1 for data          (binding: DB)
- *   - R2 for gallery media (binding: MEDIA)
- *   - static assets for the built React app (binding: ASSETS)
+ *   - KV for gallery media  (binding: MEDIA_KV)
+ *   - static assets for the built React app (binding: ASSETS, or ASSETS_KV)
  *   - cookie sessions + PBKDF2 password hashes for the admin area
  *
  * Every route lives under /api, /media or /auth-free static assets.
@@ -12,8 +12,9 @@
 
 export interface Env {
   DB: D1Database
-  MEDIA: R2Bucket
-  ASSETS: Fetcher
+  MEDIA_KV: KVNamespace
+  ASSETS?: Fetcher
+  ASSETS_KV?: KVNamespace
 }
 
 class HttpError extends Error {
@@ -48,7 +49,7 @@ function errorResponse(err: unknown): Response {
 /* ------------------------------------------------------------------ */
 
 const encoder = new TextEncoder()
-const PBKDF2_ITERATIONS = 120_000
+const PBKDF2_ITERATIONS = 100_000
 
 function toBase64(bytes: ArrayBuffer | Uint8Array): string {
   const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
@@ -640,7 +641,7 @@ const RPC: Record<string, RpcHandler> = {
     await env.DB.prepare('DELETE FROM gallery_items WHERE id = ?').bind(id).run()
     if (row?.storage_path) {
       try {
-        await env.MEDIA.delete(row.storage_path)
+        await env.MEDIA_KV.delete(row.storage_path)
       } catch {
         /* media may be an external URL — ignore */
       }
@@ -982,7 +983,7 @@ const ALLOWED_TYPES = new Set([
   'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp', 'image/svg+xml',
   'video/mp4', 'video/webm', 'video/quicktime'
 ])
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 24 * 1024 * 1024
 
 const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -1000,20 +1001,50 @@ async function handleUpload(request: Request, env: Env): Promise<Response> {
 
   const extension = EXTENSIONS[file.type] ?? 'bin'
   const key = `${slug.replace(/[^a-z0-9-]/gi, '')}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${extension}`
-  await env.MEDIA.put(key, file.stream(), {
-    httpMetadata: { contentType: file.type, cacheControl: 'public, max-age=31536000, immutable' }
+  await env.MEDIA_KV.put(key, await file.arrayBuffer(), {
+    metadata: { contentType: file.type }
   })
   return json({ path: key, publicUrl: `/media/${key}`, contentType: file.type })
 }
 
 async function handleMedia(env: Env, key: string): Promise<Response> {
-  const object = await env.MEDIA.get(key)
-  if (!object) return new Response('Not found', { status: 404 })
+  const hit = await env.MEDIA_KV.getWithMetadata<{ contentType?: string }>(key, { type: 'arrayBuffer' })
+  if (!hit.value) return new Response('Not found', { status: 404 })
   const headers = new Headers()
-  object.writeHttpMetadata(headers)
-  headers.set('etag', object.httpEtag)
+  headers.set('content-type', hit.metadata?.contentType ?? 'application/octet-stream')
   headers.set('cache-control', 'public, max-age=31536000, immutable')
-  return new Response(object.body, { headers })
+  return new Response(hit.value, { headers })
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8',
+  json: 'application/json; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg',
+  jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', txt: 'text/plain; charset=utf-8',
+  woff: 'font/woff', woff2: 'font/woff2', mp4: 'video/mp4', webm: 'video/webm', pdf: 'application/pdf'
+}
+
+/** Static site: prefer the real assets binding, fall back to a KV mirror. */
+async function serveStatic(request: Request, env: Env): Promise<Response> {
+  if (env.ASSETS) return env.ASSETS.fetch(request)
+  if (!env.ASSETS_KV) return new Response('Not found', { status: 404 })
+
+  const url = new URL(request.url)
+  const key = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html'
+  let body = await env.ASSETS_KV.get(key, { type: 'arrayBuffer' })
+  let resolved = key
+  if (!body) {
+    body = await env.ASSETS_KV.get('index.html', { type: 'arrayBuffer' })
+    resolved = 'index.html'
+  }
+  if (!body) return new Response('Not found', { status: 404 })
+  const ext = resolved.split('.').pop()?.toLowerCase() ?? ''
+  const immutable = /^assets\//.test(resolved)
+  return new Response(body, {
+    headers: {
+      'content-type': CONTENT_TYPES[ext] ?? 'application/octet-stream',
+      'cache-control': immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate'
+    }
+  })
 }
 
 /* ------------------------------------------------------------------ */
@@ -1028,7 +1059,7 @@ export default {
 
     try {
       if (!path.startsWith('/api/') && !path.startsWith('/media/')) {
-        return await env.ASSETS.fetch(request)
+        return await serveStatic(request, env)
       }
 
       /* ---- public media ---- */

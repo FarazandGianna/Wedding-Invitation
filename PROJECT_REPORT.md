@@ -3,7 +3,7 @@
 > **Last updated:** 2026-12-14
 > **Repo:** `FarazandGianna/Wedding-Invitation`
 > **Host:** Cloudflare Workers (single Worker serving app + API)
-> **Database:** Cloudflare D1 · **Media:** Cloudflare R2
+> **Database:** Cloudflare D1 · **Media:** Cloudflare Workers KV
 
 ---
 
@@ -28,7 +28,7 @@ Settings) so nothing requires touching code.
 | Routing | React Router v6, HashRouter |
 | API | Cloudflare Worker (`worker/index.ts`) |
 | Database | Cloudflare D1 (`db/schema.sql`) |
-| Media | Cloudflare R2, served through `/media/*` |
+| Media | Cloudflare Workers KV, served through `/media/*` |
 | Auth | PBKDF2-SHA256 passwords + HttpOnly session cookies |
 | Deploy | `wrangler deploy`, plus GitHub Actions on push to `main` |
 
@@ -54,8 +54,8 @@ published invitations.
 | `POST /api/query` | Table reads with filters/order/limit |
 | `POST /api/rsvp` | Public RSVP submission (validated server-side) |
 | `POST /api/rpc/<name>` | Admin mutations (invitation, sections, gallery, pages, FAQ, events, registry) |
-| `POST /api/upload` | Multipart upload to R2 (type + size checked) |
-| `GET /media/<key>` | Serves R2 objects with immutable caching |
+| `POST /api/upload` | Multipart upload to Workers KV (type + size checked) |
+| `GET /media/<key>` | Serves KV objects with immutable caching |
 
 ---
 
@@ -85,7 +85,7 @@ What replaced what:
 | Postgres tables + RLS | D1 tables, access rules enforced in the Worker |
 | `submit_rsvp` RPC | `POST /api/rsvp` with the same validation |
 | Passcode RPCs (`admin_*`) | Username/password sessions + `/api/rpc/*` |
-| Storage `gallery` bucket | R2 bucket `wedding-gallery` behind `/media/*` |
+| Storage `gallery` bucket | KV namespace `wedding-media` behind `/media/*` |
 | Anon publishable key | No client key at all — same-origin API |
 
 ---
@@ -97,7 +97,7 @@ What replaced what:
 - Login is throttled per username and per IP (8 failures → 15 minute lock).
 - Every write validates ownership through the invitation slug, and field updates
   are whitelisted and length-clamped server-side.
-- Uploaded media is restricted to known image/video types, max 50 MB.
+- Uploaded media is restricted to known image/video types, max 24 MB.
 
 ---
 

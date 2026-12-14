@@ -1,6 +1,6 @@
 # Wedding Invitation
 
-A database-driven digital wedding invitation. React + TypeScript + Vite + Tailwind, backed entirely by **Cloudflare** (Workers + D1 + R2).
+A database-driven digital wedding invitation. React + TypeScript + Vite + Tailwind, backed entirely by **Cloudflare** (Workers + D1 + Workers KV).
 
 Guests open a shareable link, see a sealed envelope animation, and the invitation opens into a full wedding website with countdown, venue, gallery, RSVP, itinerary and registry. The couple signs in at `/#/admin` to edit every piece of content — no code changes needed.
 
@@ -10,7 +10,7 @@ Guests open a shareable link, see a sealed envelope animation, and the invitatio
 - Tailwind CSS
 - **Cloudflare Workers** — serves the app and the JSON API from one deployment
 - **Cloudflare D1** — the SQLite database that replaced Supabase Postgres
-- **Cloudflare R2** — gallery photos and videos, replacing Supabase Storage
+- **Cloudflare Workers KV** — gallery photos and videos, replacing Supabase Storage (free, no billing needed)
 - React Router in hash mode (`/#/invite/:slug`), so deep links work on any host
 - Admin auth: username + password, PBKDF2-SHA256 hashes, HttpOnly session cookies
 
@@ -53,7 +53,8 @@ Everything is one Worker: static assets, `/api/*` and `/media/*`.
 # once
 npx wrangler login                        # or set CLOUDFLARE_API_TOKEN
 npx wrangler d1 create wedding-db         # copy database_id into wrangler.toml
-npx wrangler r2 bucket create wedding-gallery
+npx wrangler kv namespace create MEDIA_KV
+npx wrangler kv namespace create ASSETS_KV
 npm run db:init                           # apply the schema to the remote database
 node scripts/set-admin.mjs you apassword --remote --owner
 
@@ -101,5 +102,5 @@ The admin area is at `/#/admin`. Sign in with a username and password.
   never readable without an admin session.
 - RSVP submission is validated server-side: deadline, open/closed state, name and
   phone lengths, and the per-RSVP guest cap.
-- Uploaded media is type- and size-checked (max 50 MB) and written to R2.
+- Uploaded media is type- and size-checked (max 24 MB) and written to Workers KV.
 - No secrets live in the frontend bundle — there is nothing to configure at build time.
