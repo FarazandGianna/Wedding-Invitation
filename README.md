@@ -2,7 +2,7 @@
 
 A database-driven digital wedding invitation. React + TypeScript + Vite + Tailwind, backed entirely by **Cloudflare** (Workers + D1 + Workers KV).
 
-Guests open a shareable link, see a sealed envelope animation, and the invitation opens into a full wedding website with countdown, venue, gallery, RSVP, itinerary and registry. The couple signs in at `/#/admin` to edit every piece of content — no code changes needed.
+Guests open a shareable link, see a sealed envelope animation, and the invitation opens into a full wedding website with countdown, venue, gallery, RSVP, itinerary and registry. The couple signs in at `/admin` to edit every piece of content — no code changes needed.
 
 ## Stack
 
@@ -11,7 +11,7 @@ Guests open a shareable link, see a sealed envelope animation, and the invitatio
 - **Cloudflare Workers** — serves the app and the JSON API from one deployment
 - **Cloudflare D1** — the SQLite database that replaced Supabase Postgres
 - **Cloudflare Workers KV** — gallery photos and videos, replacing Supabase Storage (free, no billing needed)
-- React Router in hash mode (`/#/invite/:slug`), so deep links work on any host
+- React Router in browser mode with clean paths (`/`, `/details`, `/venue`, `/faq`, `/gallery`, `/guest`, `/admin`); the Worker falls back to `index.html` for deep links
 - Admin auth: username + password, PBKDF2-SHA256 hashes, HttpOnly session cookies
 
 ## Project layout
@@ -25,6 +25,7 @@ src/
   components/                Hero, Countdown, Venue, Gallery, RSVPForm, …
   pages/InvitationPage.tsx   public invitation
   pages/AdminPage.tsx        grouped admin dashboard
+  pages/GuestPage.tsx        standalone guest book page
 worker/index.ts              Cloudflare Worker: routes, auth, RPCs, uploads
 db/schema.sql                D1 schema + starter content
 scripts/set-admin.mjs        create or reset an admin account
@@ -39,8 +40,8 @@ node scripts/set-admin.mjs you apassword  # local admin account
 npm run cf:dev                            # builds, then serves on :8787
 ```
 
-Open `http://localhost:8787/#/invite/faraz-and-gianna` for the invitation and
-`http://localhost:8787/#/admin` for the dashboard.
+Open `http://localhost:8787/` for the invitation and
+`http://localhost:8787/admin` for the dashboard.
 
 `npm run dev` still runs the Vite dev server for UI work, but the API lives in
 the Worker — for anything touching data, use `npm run cf:dev`.
@@ -71,7 +72,7 @@ applies the idempotent D1 schema, then deploys. It needs two repository secrets 
 
 ## Admin accounts
 
-The admin area is at `/#/admin`. Sign in with a username and password.
+The admin area is at `/admin`. Sign in with a username and password.
 
 - Passwords must be at least 10 characters, hashed with PBKDF2-SHA256 (120k iterations).
 - Sessions are HttpOnly, Secure cookies valid for 14 days.

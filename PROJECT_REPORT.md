@@ -13,7 +13,7 @@ A digital wedding invitation for **Faraz & Gianna**. Guests open a shareable
 link, see a sealed envelope animation, and the invitation opens into a full
 wedding site with countdown, venue, gallery, RSVP, itinerary and registry.
 
-The couple signs in at `/#/admin` to edit every piece of content. The admin is
+The couple signs in at `/admin` to edit every piece of content. The admin is
 organised by category (Overview, Invitation content, Photos, Guests, Extras,
 Settings) so nothing requires touching code.
 
@@ -25,7 +25,7 @@ Settings) so nothing requires touching code.
 | --- | --- |
 | Frontend | React 18 + TypeScript + Vite 5 |
 | Styling | Tailwind CSS 3 (wine / gold / cream palette) |
-| Routing | React Router v6, HashRouter |
+| Routing | React Router v6, BrowserRouter with clean paths |
 | API | Cloudflare Worker (`worker/index.ts`) |
 | Database | Cloudflare D1 (`db/schema.sql`) |
 | Media | Cloudflare Workers KV, served through `/media/*` |

@@ -30,25 +30,20 @@ type State =
       faqItems: FaqItem[]
     }
 
-export function useInvitation(slug: string | undefined) {
+export function useInvitation(slug?: string) {
   const [state, setState] = useState<State>({ status: 'loading' })
 
   useEffect(() => {
-    if (!slug) {
-      setState({ status: 'not-found' })
-      return
-    }
-
     let cancelled = false
     setState({ status: 'loading' })
 
     async function load() {
-      const { data: invitation, error: invError } = await db
-        .from('invitations')
-        .select(INVITATION_COLUMNS)
-        .eq('slug', slug)
-        .eq('is_published', true)
-        .maybeSingle<Invitation>()
+      // With no slug, resolve the single published invitation so the public
+      // site can live at "/" without a slug in the URL.
+      const query = db.from('invitations').select(INVITATION_COLUMNS)
+      const { data: invitation, error: invError } = slug
+        ? await query.eq('slug', slug).eq('is_published', true).maybeSingle<Invitation>()
+        : await query.eq('is_published', true).order('slug', { ascending: true }).limit(1).maybeSingle<Invitation>()
 
       if (cancelled) return
 

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { useParams } from 'react-router-dom'
 import CoupleMessage from '../components/CoupleMessage'
 import Countdown from '../components/Countdown'
 import Wishes from '../components/Wishes'
@@ -20,8 +19,7 @@ import NotFoundPage from './NotFound'
 const SEEN_KEY = 'fg-intro-seen'
 
 export default function InvitationPage() {
-  const { slug } = useParams<{ slug: string }>()
-  const state = useInvitation(slug)
+  const state = useInvitation()
   const [introDone, setIntroDone] = useState(
     () => typeof window !== 'undefined' && window.sessionStorage.getItem(SEEN_KEY) === '1'
   )
@@ -86,7 +84,7 @@ export default function InvitationPage() {
           }}
           aria-hidden={!introDone}
         >
-          <Nav items={navItems} onNavigate={handleNav} slug={slug} />
+          <Nav items={navItems} onNavigate={handleNav} />
           <Hero invitation={state.invitation} />
 
           {/* Tagline — admin-editable subtitle below the hero */}

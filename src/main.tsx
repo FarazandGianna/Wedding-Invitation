@@ -1,17 +1,16 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { HashRouter } from 'react-router-dom'
+import { BrowserRouter } from 'react-router-dom'
 import App from './App'
 import './index.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {/* Hash routing keeps every shareable URL at a 200 status on any static
-        host (GitHub Pages project sites have no rewrite rules, so path-based
-        deep links would otherwise 404). Guests share links like
-        /#invite/<slug>... i.e. /#/invite/<slug>, which always resolves. */}
-    <HashRouter>
+    {/* Clean paths: the invitation lives at "/", with /details, /venue,
+        /faq, /gallery, /guest and /admin as sibling pages. The Worker falls
+        back to index.html for unknown paths, so deep links work. */}
+    <BrowserRouter>
       <App />
-    </HashRouter>
+    </BrowserRouter>
   </React.StrictMode>
 )

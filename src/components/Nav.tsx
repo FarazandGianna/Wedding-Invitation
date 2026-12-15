@@ -10,17 +10,16 @@ interface NavItem {
 interface Props {
   items: NavItem[]
   onNavigate?: (targetId: string) => void
-  slug?: string
 }
 
-export default function Nav({ items, onNavigate, slug }: Props) {
+export default function Nav({ items, onNavigate }: Props) {
   const navigate = useNavigate()
 
   if (items.length === 0) return null
 
   function handleNavigate(item: NavItem) {
-    if (item.route && slug) {
-      navigate(`/invite/${slug}/${item.route}`)
+    if (item.route) {
+      navigate(`/${item.route}`)
     } else if (item.targetId) {
       if (onNavigate) {
         onNavigate(item.targetId)
@@ -36,9 +35,8 @@ export default function Nav({ items, onNavigate, slug }: Props) {
       style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
       aria-label="Invitation sections"
     >
-      {/* Buttons + programmatic scrolling instead of #anchor links: with
-          HashRouter the URL hash IS the route, so plain #section anchors
-          would be treated as navigation and hit the not-found page. */}
+      {/* Buttons + programmatic scrolling keep section links from changing
+          the clean page URL. */}
       <div className="flex gap-4 py-3 sm:gap-8">
         {items.map((item) => (
           <button

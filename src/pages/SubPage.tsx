@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import FgMonogram from '../components/FgMonogram'
 import Nav from '../components/Nav'
 import { isSectionEnabled, useInvitation } from '../hooks/useInvitation'
@@ -25,9 +25,8 @@ interface SubPageLayoutProps {
 // Shared wrapper for sub-pages (Details, Venue, FAQ): loads the invitation,
 // handles loading/error/not-found states, renders nav + back button.
 export default function SubPageLayout({ children }: SubPageLayoutProps) {
-  const { slug } = useParams<{ slug: string }>()
   const navigate = useNavigate()
-  const state = useInvitation(slug)
+  const state = useInvitation()
 
   useEffect(() => {
     if (state.status === 'ready') applyInvitationMeta(state.invitation)
@@ -72,11 +71,11 @@ export default function SubPageLayout({ children }: SubPageLayoutProps) {
 
   return (
     <div className="min-h-screen bg-paper">
-      <Nav items={navItems} slug={slug} />
+      <Nav items={navItems} />
       <div className="mx-auto max-w-2xl px-6 py-12 sm:py-16">
         <button
           type="button"
-          onClick={() => navigate(`/invite/${slug}`)}
+          onClick={() => navigate('/')}
           className="mb-8 text-xs uppercase tracking-widest2 text-clay transition-colors hover:text-ink"
         >
           ← Back to invitation

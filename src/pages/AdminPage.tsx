@@ -1428,7 +1428,7 @@ function ShareTab({ slug }: { slug: string }) {
   const [png, setPng] = useState<string | null>(null)
   const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
-  const link = `${window.location.origin}/#/invite/${slug}`
+  const link = `${window.location.origin}/`
 
   useEffect(() => {
     let cancelled = false
