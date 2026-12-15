@@ -5,7 +5,7 @@ interface Props {
 }
 
 /**
- * Registry content — designed to be rendered inside a Modal.
+ * Registry content - designed to be rendered inside a Modal.
  * Renders the grid of registry links.
  */
 export default function Registry({ items }: Props) {

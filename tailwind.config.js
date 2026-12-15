@@ -10,7 +10,7 @@ export default {
         script: ['"Great Vibes"', 'Georgia', 'cursive']
       },
       colors: {
-        // "paper" is the page background — now a deep wine/burgundy instead
+        // "paper" is the page background - now a deep wine/burgundy instead
         // of a light page, to match the engraved-crest invitation style.
         paper: '#360b14',
         paperDeep: '#2a0810',

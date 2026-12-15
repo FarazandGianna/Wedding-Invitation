@@ -50,7 +50,7 @@ export default function RSVPForm({ invitation }: { invitation: Invitation }) {
 
     if (error) {
       const code = error.message || ''
-      if (code.includes('RSVP_CLOSED')) setServerError('RSVP has closed — the deadline has passed.')
+      if (code.includes('RSVP_CLOSED')) setServerError('RSVP has closed - the deadline has passed.')
       else if (code.includes('RSVP_DISABLED')) setServerError('RSVP is not currently open for this invitation.')
       else if (code.includes('INVITATION_NOT_FOUND')) setServerError('This invitation could not be found.')
       else setServerError('Something went wrong submitting your RSVP. Please try again.')

@@ -87,7 +87,7 @@ export default function InvitationPage() {
           <Nav items={navItems} onNavigate={handleNav} />
           <Hero invitation={state.invitation} />
 
-          {/* Tagline — admin-editable subtitle below the hero */}
+          {/* Tagline - admin-editable subtitle below the hero */}
           {state.invitation.tagline && (
             <section className="mx-auto max-w-2xl px-6 py-8 text-center sm:py-10">
               <div className="mx-auto mb-4 h-px w-12 bg-line" />

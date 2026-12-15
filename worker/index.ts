@@ -1,5 +1,5 @@
 /**
- * Wedding invitation — Cloudflare Worker API
+ * Wedding invitation - Cloudflare Worker API
  *
  * Replaces the old Supabase backend (Postgres + RLS + Storage + RPCs) with:
  *   - D1 for data          (binding: DB)
@@ -669,7 +669,7 @@ const RPC: Record<string, RpcHandler> = {
       try {
         await env.MEDIA_KV.delete(row.storage_path)
       } catch {
-        /* media may be an external URL — ignore */
+        /* media may be an external URL - ignore */
       }
     }
     return { ok: true }

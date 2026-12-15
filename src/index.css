@@ -61,7 +61,7 @@ body {
 /* ===== First-open envelope experience ===== */
 
 /* Slow candlelight-style breathing around the FG seal / clickable card.
-   Pure opacity, 4.6s cycle — reads as light, not as a notification. */
+   Pure opacity, 4.6s cycle - reads as light, not as a notification. */
 @keyframes envelope-breathe {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }

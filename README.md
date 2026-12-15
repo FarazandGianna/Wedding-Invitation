@@ -2,15 +2,15 @@
 
 A database-driven digital wedding invitation. React + TypeScript + Vite + Tailwind, backed entirely by **Cloudflare** (Workers + D1 + Workers KV).
 
-Guests open a shareable link, see a sealed envelope animation, and the invitation opens into a full wedding website with countdown, venue, gallery, RSVP, itinerary and registry. The couple signs in at `/admin` to edit every piece of content — no code changes needed.
+Guests open a shareable link, see a sealed envelope animation, and the invitation opens into a full wedding website with countdown, venue, gallery, RSVP, itinerary and registry. The couple signs in at `/admin` to edit every piece of content - no code changes needed.
 
 ## Stack
 
 - Vite + React 18 + TypeScript
 - Tailwind CSS
-- **Cloudflare Workers** — serves the app and the JSON API from one deployment
-- **Cloudflare D1** — the SQLite database that replaced Supabase Postgres
-- **Cloudflare Workers KV** — gallery photos and videos, replacing Supabase Storage (free, no billing needed)
+- **Cloudflare Workers** - serves the app and the JSON API from one deployment
+- **Cloudflare D1** - the SQLite database that replaced Supabase Postgres
+- **Cloudflare Workers KV** - gallery photos and videos, replacing Supabase Storage (free, no billing needed)
 - React Router in browser mode with clean paths (`/`, `/details`, `/venue`, `/faq`, `/gallery`, `/guest`, `/admin`); the Worker falls back to `index.html` for deep links
 - Admin auth: username + password, PBKDF2-SHA256 hashes, HttpOnly session cookies
 
@@ -44,7 +44,7 @@ Open `http://localhost:8787/` for the invitation and
 `http://localhost:8787/admin` for the dashboard.
 
 `npm run dev` still runs the Vite dev server for UI work, but the API lives in
-the Worker — for anything touching data, use `npm run cf:dev`.
+the Worker - for anything touching data, use `npm run cf:dev`.
 
 ## Deploying
 
@@ -67,7 +67,7 @@ The Worker is published at `invite.<your-subdomain>.workers.dev`;
 attach a custom domain from the Cloudflare dashboard if you have one.
 
 Pushing to `main` also deploys: `.github/workflows/deploy.yml` runs the build,
-applies the idempotent D1 schema, then deploys. It needs two repository secrets —
+applies the idempotent D1 schema, then deploys. It needs two repository secrets -
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
 ## Admin accounts
@@ -101,7 +101,7 @@ The admin area is at `/admin`. Sign in with a username and password.
 ## Guest features
 
 Guests can add the wedding to Apple Calendar, Google Calendar or Outlook from the
-Details page — the download is a standard `.ics` file with the time converted
+Details page - the download is a standard `.ics` file with the time converted
 from the invitation's own timezone.
 
 ## Security notes
@@ -111,4 +111,4 @@ from the invitation's own timezone.
 - RSVP submission is validated server-side: deadline, open/closed state, name and
   phone lengths, and the per-RSVP guest cap.
 - Uploaded media is type- and size-checked (max 24 MB) and written to Workers KV.
-- No secrets live in the frontend bundle — there is nothing to configure at build time.
+- No secrets live in the frontend bundle - there is nothing to configure at build time.

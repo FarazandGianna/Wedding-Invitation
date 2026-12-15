@@ -6,7 +6,7 @@ interface Props {
 }
 
 /**
- * Itinerary content — designed to be rendered inside a Modal.
+ * Itinerary content - designed to be rendered inside a Modal.
  * Renders the timeline of Pakistan events.
  */
 export default function Itinerary({ events }: Props) {

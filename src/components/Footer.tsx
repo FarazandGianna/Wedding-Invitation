@@ -22,7 +22,7 @@ export default function Footer({ invitation }: { invitation: Invitation }) {
       try {
         await navigator.share(shareData)
       } catch {
-        // user cancelled — no-op
+        // user cancelled - no-op
       }
       return
     }

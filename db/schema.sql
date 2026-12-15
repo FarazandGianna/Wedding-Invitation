@@ -1,4 +1,4 @@
--- Wedding invitation — Cloudflare D1 schema
+-- Wedding invitation - Cloudflare D1 schema
 -- Replaces the old Supabase/Postgres schema. Run with:
 --   npx wrangler d1 execute wedding-db --remote --file=db/schema.sql
 --
@@ -100,7 +100,7 @@ CREATE INDEX IF NOT EXISTS idx_sections_invitation ON invitation_sections (invit
 CREATE INDEX IF NOT EXISTS idx_gallery_invitation ON gallery_items (invitation_id);
 
 -- ============================================================
--- WEDDING EVENTS (itinerary — e.g. Mehndi, Barat, Walima)
+-- WEDDING EVENTS (itinerary - e.g. Mehndi, Barat, Walima)
 -- ============================================================
 CREATE TABLE IF NOT EXISTS wedding_events (
   id TEXT PRIMARY KEY,
@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS faq_items (
 CREATE INDEX IF NOT EXISTS idx_faq_invitation ON faq_items (invitation_id);
 
 -- ============================================================
--- ADMIN AUTH — replaces the Supabase passcode RPC
+-- ADMIN AUTH - replaces the Supabase passcode RPC
 -- ============================================================
 CREATE TABLE IF NOT EXISTS admin_users (
   id TEXT PRIMARY KEY,
@@ -210,7 +210,7 @@ CREATE TABLE IF NOT EXISTS auth_throttle (
 );
 
 -- ============================================================
--- SEED — starter invitation. Edit everything from /#/admin afterwards.
+-- SEED - starter invitation. Edit everything from /#/admin afterwards.
 -- ============================================================
 CREATE TABLE IF NOT EXISTS guest_wishes (
   id TEXT PRIMARY KEY,

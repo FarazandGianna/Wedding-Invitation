@@ -20,7 +20,7 @@ export interface RsvpFormErrors {
 
 // Strips characters that have no place in a name/message field and could be
 // used for basic script/HTML injection. Real protection against injection
-// is that we never render this as raw HTML — React escapes it by default —
+// is that we never render this as raw HTML - React escapes it by default -
 // but stripping angle brackets here keeps stored data clean too.
 export function sanitizeText(value: string): string {
   return value.replace(/[<>]/g, '').trim()

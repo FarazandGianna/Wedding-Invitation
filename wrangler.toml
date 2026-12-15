@@ -1,4 +1,4 @@
-# Cloudflare Worker — serves the built React app and the JSON API.
+# Cloudflare Worker - serves the built React app and the JSON API.
 # Deploy with: npm run deploy   (or push to main; the GitHub Action does it)
 
 name = "invite"
@@ -18,18 +18,18 @@ run_worker_first = true
 [observability]
 enabled = true
 
-# D1 — the database that replaced Supabase Postgres.
+# D1 - the database that replaced Supabase Postgres.
 [[d1_databases]]
 binding = "DB"
 database_name = "wedding-db"
 database_id = "5d00bc2d-b897-429c-ab75-feec1f2d49e2"
 
-# Workers KV — free storage for gallery photos and videos (replaces Supabase Storage).
+# Workers KV - free storage for gallery photos and videos (replaces Supabase Storage).
 [[kv_namespaces]]
 binding = "MEDIA_KV"
 id = "28a7034e356f45199578baff58d8c619"
 
-# Workers KV — mirror of the built site, used when the assets binding is absent.
+# Workers KV - mirror of the built site, used when the assets binding is absent.
 [[kv_namespaces]]
 binding = "ASSETS_KV"
 id = "a543927e9ece4a6e8f37bf2d6e7edabb"

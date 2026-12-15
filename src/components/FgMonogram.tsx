@@ -1,6 +1,6 @@
 interface Props {
   className?: string
-  /** Unused — kept for API compatibility. */
+  /** Unused - kept for API compatibility. */
   halo?: string
   /** CSS mix-blend-mode for the image. Use "multiply" on light/cream backgrounds
    *  so the image's dark background blends instead of showing as a rectangle. */
@@ -8,7 +8,7 @@ interface Props {
 }
 
 /**
- * The canonical Faraz & Gianna (FG) monogram — an ornate Baroque oval
+ * The canonical Faraz & Gianna (FG) monogram - an ornate Baroque oval
  * cartouche with interlocked serif initials in champagne gold.
  *
  * Rendered from the couple's approved PNG (public/monogram.png) so the

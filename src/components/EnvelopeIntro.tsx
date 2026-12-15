@@ -97,7 +97,7 @@ export default function EnvelopeIntro({ invitation, onFinished }: Props) {
     >
       {/* ======================== SCENE DECORATION (matches reference) ======================== */}
       <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden" style={{ zIndex: 0 }}>
-        {/* Vignette — darken edges to focus center */}
+        {/* Vignette - darken edges to focus center */}
         <div className="absolute inset-0" style={{ background: 'radial-gradient(ellipse 80% 70% at 50% 45%, transparent 30%, rgba(20,4,8,0.5) 80%, rgba(10,2,4,0.85) 100%)' }} />
 
         {/* Top-center spotlight illuminating the envelope */}
@@ -116,7 +116,7 @@ export default function EnvelopeIntro({ invitation, onFinished }: Props) {
         <div className="absolute right-[15%] top-[26%] h-2 w-2 rounded-full" style={{ background: 'rgba(201,168,119,0.5)', filter: 'blur(3px)', opacity: 0.16 }} />
         <div className="absolute right-[5%] top-[38%] h-2.5 w-2.5 rounded-full" style={{ background: 'rgba(201,168,119,0.5)', filter: 'blur(3px)', opacity: 0.14 }} />
 
-        {/* Floral arrangement — top-left corner (burgundy roses + baby's breath) */}
+        {/* Floral arrangement - top-left corner (burgundy roses + baby's breath) */}
         <svg className="absolute -left-6 -top-6 h-44 w-44 opacity-70" viewBox="0 0 200 200" fill="none" aria-hidden>
           <circle cx="38" cy="48" r="24" fill="#4a0d18" />
           <circle cx="38" cy="48" r="18" fill="#5a1020" />
@@ -142,7 +142,7 @@ export default function EnvelopeIntro({ invitation, onFinished }: Props) {
           <path d="M58 85 Q 55 95 52 105" stroke="#2a1a0e" strokeWidth="0.8" opacity="0.3" fill="none" />
         </svg>
 
-        {/* Floral arrangement — top-right corner (mirror) */}
+        {/* Floral arrangement - top-right corner (mirror) */}
         <svg className="absolute -right-6 -top-6 h-44 w-44 opacity-70" viewBox="0 0 200 200" fill="none" aria-hidden style={{ transform: 'scaleX(-1)' }}>
           <circle cx="38" cy="48" r="24" fill="#4a0d18" />
           <circle cx="38" cy="48" r="18" fill="#5a1020" />
@@ -224,7 +224,7 @@ export default function EnvelopeIntro({ invitation, onFinished }: Props) {
             overflow: onCard || stage === 'entering' ? 'visible' : 'hidden'
           }}
         >
-          {/* The invitation card — portrait, slides up from inside */}
+          {/* The invitation card - portrait, slides up from inside */}
           <div
             className="absolute left-1/2 rounded-[2px]"
             style={{
@@ -305,7 +305,7 @@ export default function EnvelopeIntro({ invitation, onFinished }: Props) {
           </div>
         </div>
 
-        {/* Envelope pocket (front) — side folds + bottom */}
+        {/* Envelope pocket (front) - side folds + bottom */}
         <div className="absolute inset-0" style={{ zIndex: 4, pointerEvents: 'none' }}>
           <div
             className="absolute inset-x-0 bottom-0 h-1/2 rounded-b-[3px]"
@@ -334,7 +334,7 @@ export default function EnvelopeIntro({ invitation, onFinished }: Props) {
           />
         </div>
 
-        {/* The flap — V-shape pointing down when closed, rotates up when opened */}
+        {/* The flap - V-shape pointing down when closed, rotates up when opened */}
         <div
           className="absolute inset-x-0 top-0"
           style={{
@@ -357,7 +357,7 @@ export default function EnvelopeIntro({ invitation, onFinished }: Props) {
           />
         </div>
 
-        {/* Gold monogram seal — centered on the flap tip when closed */}
+        {/* Gold monogram seal - centered on the flap tip when closed */}
         <div
           aria-hidden
           className="absolute left-1/2"

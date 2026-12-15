@@ -22,7 +22,7 @@ export function zonedWallTimeToInstant(
     const offsetMinutes = getTimezoneOffsetMinutes(timezone, naiveUtcGuess)
     return naiveUtcGuess - offsetMinutes * 60000
   } catch {
-    // Unknown timezone string — fall back to treating it as UTC.
+    // Unknown timezone string - fall back to treating it as UTC.
     return naiveUtcGuess
   }
 }

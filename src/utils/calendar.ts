@@ -23,7 +23,7 @@ export function buildWeddingIcs(invitation: Invitation, url?: string): string {
 
   const end = start + DEFAULT_DURATION_MINUTES * 60000
   const couple = [invitation.bride_name, invitation.groom_name].filter(Boolean).join(' & ')
-  const summary = `${couple || 'Our'} — Wedding`
+  const summary = `${couple || 'Our'} - Wedding`
   const location = [invitation.venue_name, invitation.venue_address].filter(Boolean).join(', ')
   const description = [
     invitation.invitation_message ?? '',

@@ -14,7 +14,7 @@ import type {
 } from '../types/invitation'
 
 /* ================================================================== */
-/* Navigation model — everything grouped by what it edits             */
+/* Navigation model - everything grouped by what it edits             */
 /* ================================================================== */
 
 type TabKey =
@@ -66,7 +66,7 @@ const NAV: { group: string; items: { key: TabKey; label: string }[] }[] = [
 ]
 
 const SECTION_LABELS: Record<SectionKey, string> = {
-  hero: 'Hero — names and date',
+  hero: 'Hero - names and date',
   couple: 'Couple introduction',
   message: 'Couple message',
   countdown: 'Countdown',
@@ -960,8 +960,8 @@ function PageItemsTab({ slug, pageType }: { slug: string; pageType: 'details' | 
   const title = pageType === 'details' ? 'Details page items' : 'Venue page items'
   const description =
     pageType === 'details'
-      ? 'Rows shown on the Details page, e.g. “Smoking — No smoking”.'
-      : 'Rows shown on the Venue page, e.g. “Parking — Free on site”.'
+      ? 'Rows shown on the Details page, e.g. “Smoking - No smoking”.'
+      : 'Rows shown on the Venue page, e.g. “Parking - Free on site”.'
 
   return (
     <div className="space-y-6">
@@ -1452,7 +1452,7 @@ function ShareTab({ slug }: { slug: string }) {
       await navigator.clipboard.writeText(link)
       setStatus({ kind: 'ok', text: 'Link copied.' })
     } catch {
-      setStatus({ kind: 'error', text: 'Copy failed — select the link and copy it manually.' })
+      setStatus({ kind: 'error', text: 'Copy failed - select the link and copy it manually.' })
     }
   }
 
@@ -1494,7 +1494,7 @@ function ShareTab({ slug }: { slug: string }) {
       <div className={card}>
         <CardHeader
           title="QR code"
-          description="Print it on the invitation cards or share it on WhatsApp — guests scan it to open the site."
+          description="Print it on the invitation cards or share it on WhatsApp - guests scan it to open the site."
           action={
             <div className="flex gap-2">
               <button
@@ -1516,7 +1516,7 @@ function ShareTab({ slug }: { slug: string }) {
           <ul className="space-y-3 text-sm text-ink/70">
             <li>Wine modules on a cream card, with the gold double rule and the FG monogram in the centre.</li>
             <li>Error correction is set high, so the monogram never blocks a scan.</li>
-            <li>Download gives a 1080px PNG — sharp enough for print at business-card size or larger.</li>
+            <li>Download gives a 1080px PNG - sharp enough for print at business-card size or larger.</li>
             <li>Test one scan from your phone before sending it out.</li>
           </ul>
         </div>
@@ -1658,16 +1658,16 @@ function GuestsTab({ slug }: { slug: string }) {
                 {visible.map((row) => (
                   <tr key={row.id} className="border-b border-ink/10 align-top">
                     <td className="py-2 pr-3 text-ink">{row.full_name}</td>
-                    <td className="py-2 pr-3 text-ink/70">{row.phone ?? '—'}</td>
+                    <td className="py-2 pr-3 text-ink/70">{row.phone ?? '-'}</td>
                     <td className="py-2 pr-3">
                       <span className={row.attendance_status === 'attending' ? 'text-emerald-300' : 'text-rose-300'}>
                         {row.attendance_status === 'attending' ? 'Attending' : 'Declined'}
                       </span>
                     </td>
-                    <td className="py-2 pr-3 text-ink/70">{row.guest_count ?? '—'}</td>
-                    <td className="py-2 pr-3 text-ink/70">{row.coming_from ?? '—'}</td>
-                    <td className="py-2 pr-3 text-ink/70">{row.meal_choice ?? '—'}</td>
-                    <td className="max-w-[16rem] py-2 pr-3 text-ink/60">{row.message ?? '—'}</td>
+                    <td className="py-2 pr-3 text-ink/70">{row.guest_count ?? '-'}</td>
+                    <td className="py-2 pr-3 text-ink/70">{row.coming_from ?? '-'}</td>
+                    <td className="py-2 pr-3 text-ink/70">{row.meal_choice ?? '-'}</td>
+                    <td className="max-w-[16rem] py-2 pr-3 text-ink/60">{row.message ?? '-'}</td>
                     <td className="py-2 text-right">
                       <button className="text-[10px] uppercase tracking-widest2 text-rose-300 hover:text-rose-200" onClick={() => remove(row.id)}>
                         Delete

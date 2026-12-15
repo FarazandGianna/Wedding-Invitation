@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { db } from '../lib/api'
 import type { FaqItem, GalleryItem, Invitation, InvitationSection, PageItem, PageSettings, RegistryItem, WeddingEvent } from '../types/invitation'
 
-// Only the public-facing columns are selected — nothing admin-only lives on
+// Only the public-facing columns are selected - nothing admin-only lives on
 // this table, but keeping an explicit column list documents intent and
 // prevents an accidental `select('*')` from leaking new sensitive columns
 // added later.

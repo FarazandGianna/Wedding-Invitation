@@ -1,10 +1,10 @@
 /**
  * Cloudflare API client.
  *
- * The app talks to the Worker in `worker/index.ts` — no Supabase any more.
+ * The app talks to the Worker in `worker/index.ts` - no Supabase any more.
  * Two layers live here:
- *   1. `api`  — the real, typed client used by the admin UI.
- *   2. `db`   — a tiny Supabase-compatible shim (`.from().select().eq()` +
+ *   1. `api`  - the real, typed client used by the admin UI.
+ *   2. `db`   - a tiny Supabase-compatible shim (`.from().select().eq()` +
  *               `.rpc()`) so the existing read paths and gallery keep working
  *               unchanged while every call goes to Cloudflare.
  */
