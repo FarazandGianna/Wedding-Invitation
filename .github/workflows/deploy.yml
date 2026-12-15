@@ -25,7 +25,7 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping deploy — add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable it."
+            echo "::notice::Skipping deploy - add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable it."
           fi
 
       - uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
         run: npm run build
 
       # Applies the D1 schema. Every statement is idempotent, so this is safe
-      # to run on each deploy — it only creates what is missing.
+      # to run on each deploy - it only creates what is missing.
       - name: Apply database schema
         if: steps.gate.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@v3
